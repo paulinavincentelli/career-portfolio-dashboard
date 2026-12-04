@@ -1,0 +1,67 @@
+const fs=require('node:fs'),vm=require('node:vm'),assert=require('node:assert/strict');
+const root=require('node:path').resolve(__dirname,'../dist')+'/';
+const nodes=new Map(),storage=new Map();
+const ctx=vm.createContext({document:{querySelector(s){if(!nodes.has(s))nodes.set(s,{innerHTML:'',textContent:'',value:'',hidden:true,setAttribute(){},removeAttribute(){}});return nodes.get(s);},querySelectorAll(){return [];},addEventListener(){}},localStorage:{getItem:k=>storage.get(k)??null,setItem:(k,v)=>storage.set(k,v)},structuredClone,location:{hash:'#saved'},window:{addEventListener(){}},URL,Blob,Uint8Array,queueMicrotask,crypto:require('node:crypto').webcrypto,setTimeout:()=>0,clearTimeout(){},console});
+for(const f of ['seed.js','search.js','resume-readers.js','resume-inspection.js','ats.js','app.js'])vm.runInContext(fs.readFileSync(root+f,'utf8'),ctx);
+const run=s=>vm.runInContext(s,ctx);
+run(`
+const role={id:'fixture-role',title:'Fixture engineer',company:'Fixture Company',dates:'2020 – Present',location:'Fixture City'};state.roles=[role];
+const fixture={id:'readability-test',name:'Test résumé',target:'',description:'',summary:'Engineering professional working with teams and stakeholders.',updated:new Date().toISOString(),roles:[role.id],skills:[],achievements:[],snapshot:{profile:{name:'Morgan Example',contact:'morgan@example.com',summary:'',education:'Engineering degree'},roles:[role],skills:[],achievements:[]}};
+`);
+assert.equal(run('atsReport(fixture).score'),100,'Builder scores without job details, requirements, metrics, or prior review');
+assert.match(run('atsSummary(fixture)'),/ATS Readability Score/);
+const sourceKey=run('atsSourceKey(fixture)');run('fixture.description="A completely different target job with different keywords"');
+assert.equal(run('atsSourceKey(fixture)'),sourceKey,'Job description is excluded');
+assert.equal(run('atsReport(fixture).score'),100);
+run('fixture.competencies=[{domain:"Quality",capabilities:"Testing"}]');assert.equal(run('atsReport(fixture).score'),80,'Table risk affects layout');
+run('delete fixture.competencies;fixture.snapshot.profile.contact=""');assert.equal(run('atsReport(fixture).score'),80,'Missing contact details lose presence and body points immediately');
+run('fixture.snapshot.profile.contact="+1 (415) 555-0123"');assert.equal(run('atsReport(fixture).score'),100,'Phone can substitute for email');
+assert.equal(run('atsContactPresent("Experience\\n2020 - 2026")'),false,'Dates are not mistaken for phone numbers');
+assert.equal(run('atsContactPresent("Phone: 5550123")'),true,'Local phone numbers do not need a particular country format');
+assert.deepEqual(JSON.parse(run('JSON.stringify(atsSectionLabels("Experience in Python is useful.\\nSkills\\nPython"))')),['Skills']);
+run(`const uploaded={...structuredClone(fixture),id:'uploaded-test',kind:'upload',attachment:{type:'text/plain',data:'data:text/plain;base64,fixture'}};`);
+assert.equal(run('atsReport(uploaded)'),null,'Uploads need original-file confirmation');
+run(`uploaded.ats={version:atsVersion,sourceKey:atsSourceKey(uploaded),text:'Morgan Example\\nmorgan@example.com\\nSkills\\nPython',name:'Morgan Example',textLayer:'yes',sections:'yes',simple:'yes',contact:'yes',textConfirmed:true,reviewed:new Date().toISOString()};`);
+assert.equal(run('atsReport(uploaded).score'),100,'No arbitrary minimum word count');
+assert.equal(run('readableResumeText("Morgan\\nSkills\\nPython")'),'Morgan\nSkills\nPython');
+run('uploaded.target="New target";uploaded.description="New job description"');assert.equal(run('atsReport(uploaded).score'),100,'Upload score is independent of job metadata');
+run('uploaded.ats.simple=""');assert.equal(run('atsReport(uploaded)'),null,'Unknown layout withholds entire score');
+run('uploaded.ats.simple="no"');assert.equal(run('atsReport(uploaded).score'),80,'Known layout issues receive a lower score');
+run('uploaded.ats.simple="yes";uploaded.ats.textLayer="no"');assert.equal(run('atsReport(uploaded).score'),70,'Pasted text does not repair an image-only original');
+run('uploaded.ats.textLayer="yes";uploaded.ats.textConfirmed=false');assert.equal(run('atsReport(uploaded)'),null,'Incomplete confirmation withholds score');
+run('uploaded.ats.textConfirmed=true;uploaded.ats.name="Invented Name"');assert.equal(run('atsReport(uploaded)'),null,'Name must be grounded in the original text');
+run('uploaded.ats.name="Morgan Example";uploaded.attachment.data+="changed"');assert.equal(run('atsReport(uploaded)'),null,'Changed file invalidates review');
+run('uploaded.ats.sourceKey=atsSourceKey(uploaded);uploaded.ats.version="readiness-1"');assert.equal(run('atsReport(uploaded)'),null,'Legacy job-match score is never relabeled readability');
+run('uploaded.ats.version=atsVersion');assert.equal(run('atsReport(JSON.parse(JSON.stringify(uploaded))).score'),100,'Review survives backup round trip');
+run('uploaded.ats.text="\\u0000unreadable"');assert.equal(run('atsReport(uploaded)'),null,'Broken extracted text withholds score');
+assert.doesNotMatch(fs.readFileSync(root+'ats.js','utf8'),/atsJob|atsRequirements|requirementsConfirmed|atsStatus|atsEvidence/,'No job-match controls remain');
+console.log('Passed: job-independent automatic builder scores; upload confirmation; no word or metric requirement; table and contact checks; phone/date discrimination; heading detection; unknown versus known failures; original-file readability; grounded names; stale file and legacy score handling; persistence.');
+
+run(`const automaticSource={...structuredClone(fixture),id:'automatic-test',kind:'upload',attachment:{type:'text/plain',data:'data:text/plain;base64,automatic'}};
+const automaticResult={text:'Morgan Example\\nmorgan@example.com\\nSkills\\nPython',method:'Automatic fixture scan',analysis:{textLayer:'yes',simple:'yes',contact:'yes',textConfirmed:true,evidence:{}}};
+automaticSource.ats=atsAutomaticReview(automaticSource,automaticResult);`);
+assert.equal(run('atsReport(automaticSource).score'),100,'Clear uploads score without user confirmation');
+assert.equal(run('atsUnknownKeys(automaticSource.ats).length'),0,'Clear scans produce zero questions');
+run('automaticSource.ats.simple=""');assert.deepEqual(JSON.parse(run('JSON.stringify(atsUnknownKeys(automaticSource.ats))')),['simple'],'Only the unresolved layout check is asked');
+run(`const cleanPage={number:1,text:automaticResult.text,width:612,height:792,rotation:0,table:false,largeImage:false,inspectionFailed:false,segments:[{str:'Morgan Example',x:50,y:750,width:100,fontSize:12},{str:'morgan@example.com',x:50,y:730,width:150,fontSize:11},{str:'Skills',x:50,y:700,width:50,fontSize:11}]};`);
+assert.equal(run('inspectPdfPages([cleanPage]).simple'),'yes','Simple PDF geometry is classified automatically');
+assert.equal(run('inspectPdfPages([cleanPage]).contact'),'yes','Contact position is assessed automatically');
+assert.equal(run('inspectPdfPages([{...cleanPage,table:true}]).simple'),'no','Tagged PDF table is a known risk');
+assert.equal(run('inspectPdfPages([{...cleanPage,largeImage:true}]).textConfirmed'),false,'Large images trigger a targeted completeness check');
+assert.equal(run('inspectPdfPages([{...cleanPage,rotation:90}]).simple'),'','Rotated layout stays unresolved');
+console.log('Passed: automatic scans need zero confirmations; only unresolved checks are requested; PDF layout, contact position, tables, large images, and rotated pages are classified without fabricated certainty.');
+run(`const layoutFixture={...cleanPage,text:'Core Competencies\\nWireless Skills\\nPython testing',segments:[
+ {str:'Core Competencies',x:40,y:750,width:160,fontSize:12},
+ ...[0,1,2].flatMap(i=>[{str:'Wireless Skills '+i,x:40,y:700-i*20,width:110,fontSize:11},{str:'Python testing and automation details '+i,x:280,y:700-i*20,width:250,fontSize:11}])
+]};const localized=inspectPdfPages([layoutFixture]);`);
+assert.equal(run('localized.layoutIssue.page'),1,'Layout issue retains an actual source page');
+assert.equal(run('localized.layoutIssue.section'),'Core Competencies','Layout issue names the nearby section');
+assert.equal(run('localized.layoutIssue.examples[0].left'),'Wireless Skills 0','Evidence includes the actual left-side text');
+assert.equal(run('localized.layoutIssue.examples[0].right'),'Python testing and automation details 0','Evidence includes its corresponding right-side text');
+run(`automaticSource.ats=atsAutomaticReview(automaticSource,{...automaticResult,analysis:{...automaticResult.analysis,simple:'no',layoutIssue:localized.layoutIssue}});`);
+assert.equal(run('atsReport(automaticSource).score'),80,'Explanation changes preserve the score');
+assert.match(run('atsReport(automaticSource).checks.find(check=>check.finding).finding.location'),/Page 1.*Core Competencies/);
+assert.doesNotMatch(run('atsReport(automaticSource).checks.find(check=>check.finding).fix'),/font/i,'A column flag does not tell users to change fonts');
+assert.match(run('atsReport(automaticSource).checks.find(check=>check.finding).finding.action'),/one-column/);
+assert.equal(run('atsLayoutFinding({layoutIssue:{kind:"possible-columns",page:"1 onmouseover=bad"}}).page'),null,'Invalid source page metadata cannot become markup');
+console.log('Passed: exact layout page, section, and text examples; actionable column-specific fix; unchanged scoring; safe source links.');
