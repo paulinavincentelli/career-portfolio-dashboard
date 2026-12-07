@@ -1,4 +1,4 @@
-"""Local dashboard server with an optional OpenAI career-search connection."""
+"""Local dashboard server with optional OpenAI and local Ollama AI connections."""
 import json
 import os
 import threading
@@ -19,8 +19,13 @@ PORTFOLIO = PortfolioStore(PORTFOLIO_DIR)
 PORT = int(os.environ.get("CPD_PORT", "58325"))
 API_KEY = os.environ.get("OPENAI_API_KEY", "")
 MODEL = os.environ.get("OPENAI_MODEL", "gpt-5.4")
+OLLAMA_URL = os.environ.get("CPD_OLLAMA_URL", "http://127.0.0.1:11434").rstrip("/")
+OLLAMA_MODEL = os.environ.get("CPD_OLLAMA_MODEL", "").strip()
+OLLAMA_TIMEOUT = int(os.environ.get("CPD_OLLAMA_TIMEOUT", "300"))
 LIMIT = threading.BoundedSemaphore(2)
 POSTING_LIMIT = threading.BoundedSemaphore(2)
+OLLAMA_MODEL_CACHE = ""
+OLLAMA_CANDIDATES_CACHE = []
 
 def obj(properties):
     return dict(type="object", properties=properties, required=list(properties), additionalProperties=False)
@@ -80,8 +85,134 @@ def ask(instructions, payload, schema, web=False):
     except ValueError:
         raise ValueError("The AI service returned an unreadable result. Please retry.") from None
 
+def ollama_request(path, body=None, timeout=30):
+    """Call the local Ollama server with the standard library only."""
+    data = json.dumps(body).encode() if body is not None else None
+    request = Request(OLLAMA_URL + path, data=data,
+        headers={"Content-Type": "application/json"} if data is not None else {})
+    with urlopen(request, timeout=timeout) as response:
+        return json.load(response)
+
+def ollama_model_names():
+    """Every model Ollama reports."""
+    try:
+        tags = ollama_request("/api/tags", timeout=15)
+    except HTTPError:
+        raise ValueError("Ollama could not list its models. Check the local Ollama service.") from None
+    except (URLError, TimeoutError):
+        raise ValueError("Ollama is not running. Start it with: ollama serve") from None
+    if not isinstance(tags, dict):
+        return []
+    return [item.get("name") for item in tags.get("models", []) if isinstance(item, dict)
+            and isinstance(item.get("name"), str) and item["name"].strip()]
+
+def ollama_capabilities(name):
+    """What Ollama says a model can do; an empty list when it will not say."""
+    try:
+        info = ollama_request("/api/show", {"model": name}, timeout=15)
+    except (HTTPError, URLError, TimeoutError, ValueError):
+        return []
+    capabilities = info.get("capabilities") if isinstance(info, dict) else None
+    return capabilities if isinstance(capabilities, list) else []
+
+def ollama_candidates(refresh=False):
+    """Chat models first, plain text models before vision models, embedding models last."""
+    global OLLAMA_CANDIDATES_CACHE
+    if OLLAMA_CANDIDATES_CACHE and not refresh:
+        return OLLAMA_CANDIDATES_CACHE
+    plain, vision, other = [], [], []
+    for name in ollama_model_names():
+        capabilities = ollama_capabilities(name)
+        if "completion" not in capabilities:
+            other.append(name)       # Embedding models cannot chat.
+        elif "vision" in capabilities:
+            vision.append(name)
+        else:
+            plain.append(name)
+    OLLAMA_CANDIDATES_CACHE = plain + vision + other
+    return OLLAMA_CANDIDATES_CACHE
+
+def ollama_model(refresh=False):
+    """The configured model, else the model Ollama should answer with."""
+    global OLLAMA_MODEL_CACHE
+    if OLLAMA_MODEL:
+        return OLLAMA_MODEL
+    if OLLAMA_MODEL_CACHE and not refresh:
+        return OLLAMA_MODEL_CACHE
+    candidates = ollama_candidates(refresh)
+    if not candidates:
+        raise ValueError("Ollama has no models installed. Install one with: ollama pull llama3")
+    OLLAMA_MODEL_CACHE = candidates[0]
+    return candidates[0]
+
+def ollama_chat(model, messages):
+    """Ask one Ollama model and return its reply."""
+    try:
+        result = ollama_request("/api/chat", {"model": model, "messages": messages, "stream": False},
+            timeout=OLLAMA_TIMEOUT)
+    except HTTPError as error:
+        if error.code == 404:
+            raise ValueError("The Ollama model " + model + " is not installed. Install it with: ollama pull " + model) from None
+        if error.code == 400:
+            raise ValueError("Ollama rejected the request. Try a shorter prompt.") from None
+        raise ValueError("The Ollama model " + model + " could not answer. Check that it is installed, or set "
+            "CPD_OLLAMA_MODEL to a model that works.") from None
+    except (URLError, TimeoutError):
+        raise ValueError("Ollama is not running. Start it with: ollama serve") from None
+    reply = ""
+    if isinstance(result, dict):
+        message = result.get("message")
+        if isinstance(message, dict) and isinstance(message.get("content"), str):
+            reply = message["content"]
+    if not reply.strip():
+        raise ValueError("Ollama returned an empty answer. Please retry.")
+    return {"model": model, "reply": reply}
+
+def ask_ollama(prompt, system=""):
+    """Forward a prompt to the local Ollama model and return its reply."""
+    global OLLAMA_MODEL_CACHE
+    messages = ([{"role": "system", "content": system}] if system else []) + [{"role": "user", "content": prompt}]
+    if OLLAMA_MODEL:
+        return ollama_chat(OLLAMA_MODEL, messages)
+    tried, failure = [], None
+    for model in ([OLLAMA_MODEL_CACHE] if OLLAMA_MODEL_CACHE else []) + ollama_candidates():
+        if model in tried:
+            continue
+        tried.append(model)
+        try:
+            answer = ollama_chat(model, messages)
+        except ValueError as error:
+            # A model that will not load is skipped so the next one can answer.
+            if failure is None:
+                failure = error
+            continue
+        OLLAMA_MODEL_CACHE = model
+        return answer
+    if failure is not None:
+        raise failure
+    raise ValueError("Ollama has no models installed. Install one with: ollama pull llama3")
+
+def ollama_status():
+    """Report whether Ollama is reachable and which model it will answer with."""
+    try:
+        return {"available": True, "model": ollama_model()}
+    except ValueError as error:
+        return {"available": False, "model": "", "error": str(error)}
+    except Exception:
+        return {"available": False, "model": "", "error": "Ollama could not be reached on this Mac."}
+
 def run(path, payload):
     now = datetime.now(timezone.utc).isoformat()
+    if path == "/api/ai":
+        prompt = payload.get("prompt", "")
+        if not isinstance(prompt, str) or not prompt.strip() or len(prompt) > 20000:
+            raise ValueError("Enter a prompt of up to 20,000 characters.")
+        system = payload.get("system", "")
+        if system is None:
+            system = ""
+        if not isinstance(system, str) or len(system) > 4000:
+            raise ValueError("System instructions must be 4,000 characters or fewer.")
+        return ask_ollama(prompt.strip(), system.strip())
     if path == "/api/achievement-suggestions":
         bullet = payload.get("bullet", "")
         if not isinstance(bullet, str) or not bullet.strip() or len(bullet) > 20000:
@@ -231,6 +362,11 @@ class Handler(SimpleHTTPRequestHandler):
             return self.portfolio_response()
         if self.path == "/api/status":
             return self.respond(200, {"connected": bool(API_KEY), "model": MODEL})
+        if self.path == "/api/ollama":
+            host = self.headers.get("Host", "")
+            if host not in (f"localhost:{PORT}", f"127.0.0.1:{PORT}"):
+                return self.respond(403, {"error": "Use the local dashboard for this request."})
+            return self.respond(200, ollama_status())
         super().do_GET()
 
     def native_posting_response(self):

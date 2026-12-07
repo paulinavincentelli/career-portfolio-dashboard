@@ -607,5 +607,14 @@ dialog:has(#import-confirm-form){width:min(640px,calc(100% - 28px))}
 .supporting-item>.button-group{flex:none}
 .supporting-note{margin-top:10px;font-size:.8rem;color:var(--muted);line-height:1.5}
 
+/* Local AI assistant, answered by the Ollama model on this Mac. */
+.ai-panel{padding:22px;display:grid;gap:16px}
+.ai-panel .field textarea{min-height:150px;line-height:1.6}
+.ai-panel code{font-family:var(--mono);font-size:.78rem;background:var(--neutral);padding:2px 6px;border-radius:6px}
+.ai-response{margin-top:18px}
+.ai-response .section-head{border-bottom:1px solid var(--line)}
+.ai-reply{padding:18px 23px 22px;white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.65;font-size:.95rem;color:var(--ink)}
+
 /* Documents and typed values keep the casing their author wrote. */
 .paper,.cover-letter-preview,.uploaded-resume-text,.job-description-text,blockquote,.interested-role-notes,.achievement-original p,input,textarea{text-transform:none;letter-spacing:normal}
+.ai-reply,code{text-transform:none;letter-spacing:normal}

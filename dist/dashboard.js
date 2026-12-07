@@ -1839,7 +1839,7 @@ document.querySelectorAll("[data-icon]").forEach(node => node.innerHTML = icon(n
 const escapeHtml = value => String(value ?? "").replace(/[&<>"']/g, char => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"})[char]);
 const e = escapeHtml;
 const storageKey = "career-portfolio-v1";
-const titles = {overview:"Overview",experience:"Experience",achievements:"Achievements",achievement:"Achievement editor",skills:"Skills",roles:"Roles",builder:"Résumé builder",saved:"Saved résumés","cover-letters":"Cover letters"};
+const titles = {overview:"Overview",experience:"Experience",achievements:"Achievements",achievement:"Achievement editor",skills:"Skills",roles:"Roles",builder:"Résumé builder",saved:"Saved résumés","cover-letters":"Cover letters",ai:"AI assistant"};
 const categories = ["Leadership","Quality","Wireless","Automation","Other"];
 const skillCategories = [...categories,"Lab & Infra"].sort((a,b)=>a.localeCompare(b));
 const resumeFileTypes = {pdf:"application/pdf",docx:"application/vnd.openxmlformats-officedocument.wordprocessingml.document",txt:"text/plain"};
@@ -2521,9 +2521,10 @@ function render() {
   document.querySelectorAll("nav [data-view]").forEach(node=>(node.dataset.view===name || (name==="achievement" && node.dataset.view==="achievements"))?node.setAttribute("aria-current","page"):node.removeAttribute("aria-current"));
   const workspaceVisible=!browserWorkspaceReadable || workspaceRevision>0 || (workspaceStatus==="offline" && !!legacyWorkspace);
   main.innerHTML = '<p id="workspace-status" class="job-error" role="status" hidden></p>'+
-    (workspaceVisible ? ({overview,experience,achievements:()=>collection("achievements"),achievement:achievementEditor,skills:()=>collection("skills"),roles:searchPage,builder,saved,"cover-letters":()=>coverLettersPage()})[name]() : newWorkspaceIntro());
+    (workspaceVisible ? ({overview,experience,achievements:()=>collection("achievements"),achievement:achievementEditor,skills:()=>collection("skills"),roles:searchPage,builder,saved,"cover-letters":()=>coverLettersPage(),ai:aiPage})[name]() : newWorkspaceIntro());
   showWorkspaceStatus();
   if(name==="saved" && workspaceStatus==="ready")queueMicrotask(atsScanPending);
+  if(name==="ai" && !aiState.checked)queueMicrotask(checkOllama);
 }
 function field(label,name,value,{area=false,draft=false,required=false,placeholder="",type="text"}={}) {
   const attributes = ' name="'+name+'"'+(draft?' data-draft':"")+(required?' required':"")+(placeholder?' placeholder="'+e(placeholder)+'"':"");
@@ -2910,6 +2911,79 @@ function confirmDelete(title,message,callback) {
   modal(title,'<div class="dialog-body"><p>'+e(message)+'</p><div class="dialog-actions">'+btn("Cancel","close")+'<button type="button" class="button danger" id="confirm-delete">Confirm</button></div></div>');
   document.querySelector("#confirm-delete").addEventListener("click",callback,{once:true});
 }
+// ── Local AI assistant: prompts are answered by Ollama on this Mac ──
+const aiState={prompt:"",reply:"",model:"",error:"",busy:false,status:null,checked:false};
+
+async function askLocalAi(payload,signal){
+  const response=await fetch("/api/ai",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(payload),signal});
+  let result;
+  try {result=await response.json();}
+  catch {throw Error("The local dashboard server did not answer. Start server.py and retry.");}
+  if(!response.ok) throw Error(typeof result?.error==="string"?result.error:"The AI request could not be completed.");
+  return result;
+}
+
+async function checkOllama(){
+  try {
+    const response=await fetch("/api/ollama",{cache:"no-store"});
+    const result=await response.json();
+    aiState.status=typeof result?.available==="boolean"?result:{available:false,model:"",error:"Ollama could not be reached."};
+  } catch {
+    aiState.status={available:false,model:"",error:"The local dashboard server could not be reached. Start server.py to use Ollama."};
+  }
+  aiState.checked=true;
+  if(view()==="ai") render();
+}
+
+function aiStatusNote(){
+  if(aiState.busy) return '<p class="supporting-note">Waiting for Ollama to finish…</p>';
+  const status=aiState.status;
+  if(!status) return '<p class="supporting-note">Prompts are answered by the Ollama model running on this Mac. Start it with <code>ollama serve</code>.</p>';
+  if(status.available) return '<p class="supporting-note">Ollama is ready on this Mac · model <strong>'+e(status.model)+'</strong></p>';
+  return '<p class="job-error" role="status">'+e(status.error||"Ollama is not reachable.")+'</p>';
+}
+
+function aiPage(){
+  const answer=aiState.reply
+    ? '<section class="panel ai-response"><div class="section-head"><div><h2>Response</h2><p>Answered by '+e(aiState.model||"Ollama")+'</p></div>'+
+      '<div class="button-group">'+btn("Copy","copy-ai",{variant:"quiet"})+btn("Clear","clear-ai",{variant:"quiet"})+'</div></div>'+
+      '<div class="ai-reply">'+e(aiState.reply)+'</div></section>'
+    : "";
+  return head("AI assistant","Send a prompt to the local Ollama model on this Mac. Nothing leaves this computer.")+
+    '<section class="panel ai-panel">'+
+      '<label class="field"><span>Prompt</span>'+
+      '<textarea id="ai-prompt" rows="6" placeholder="Ask for help with your résumé, a job description, or your portfolio…"'+(aiState.busy?" disabled":"")+'>'+e(aiState.prompt)+'</textarea></label>'+
+      '<div class="dialog-actions">'+btn("Clear","clear-ai",{variant:"quiet"})+
+      '<button type="button" class="button primary" data-action="send-ai"'+(aiState.busy?" disabled":"")+'>'+(aiState.busy?"Sending…":"Send prompt")+'</button></div>'+
+      aiStatusNote()+'</section>'+
+    (aiState.error?'<p class="job-error" role="alert">'+e(aiState.error)+'</p>':"")+
+    answer;
+}
+
+async function sendAiPrompt(){
+  if(aiState.busy) return;
+  const input=document.querySelector("#ai-prompt");
+  const prompt=String(input?input.value:aiState.prompt).trim();
+  if(!prompt){notify("Enter a prompt first.");return;}
+  aiState.prompt=prompt;
+  aiState.busy=true;
+  aiState.error="";
+  aiState.reply="";
+  render();
+  try {
+    const result=await askLocalAi({prompt});
+    aiState.reply=typeof result?.reply==="string"?result.reply:"";
+    aiState.model=typeof result?.model==="string"?result.model:"";
+    if(!aiState.reply.trim()) throw Error("Ollama returned an empty answer. Please retry.");
+  } catch(error) {
+    aiState.error=error?.message||"The AI request could not be completed.";
+  } finally {
+    aiState.busy=false;
+    render();
+    document.querySelector("#ai-prompt")?.focus();
+  }
+}
+
 const actions = {
   "upload-resume":uploadResume,
   "upload-supporting-document":uploadSupportingDocument,
@@ -2959,6 +3033,16 @@ const actions = {
   "new-portfolio-scratch":()=>startPortfolio(emptyWorkspace(),"New portfolio created"),
   "reload-workspace":()=>{if(dialog.open)dialog.close();readServerWorkspace();},
   suggest, "save-resume":saveResume, print:()=>window.print(),
+  "send-ai":sendAiPrompt,
+  "clear-ai":()=>{aiState.prompt="";aiState.reply="";aiState.error="";render();},
+  "copy-ai":async()=>{
+    if(!aiState.reply)return;
+    try {
+      if(!navigator.clipboard) throw Error("This browser cannot copy to the clipboard.");
+      await navigator.clipboard.writeText(aiState.reply);
+      notify("Response copied.");
+    } catch(error){notify(error.message||"Copy failed. Select the text and copy it manually.");}
+  },
   "open-resume":id=>openResume(id,false),
   "duplicate-resume":id=>openResume(id,true),
   "delete-resume":id=>confirmDelete("Delete saved résumé?","This removes the saved version from the local server.",async ()=>{
@@ -3017,6 +3101,7 @@ document.addEventListener("input",event=>{
     collectionFilter.query=target.value;
     document.querySelector("#collection-results").innerHTML=collectionResults(view());
   }
+  if (target.id==="ai-prompt") aiState.prompt=target.value;
   if (target.closest('[data-form="achievement"]')) {
     const form = target.closest("form");
     updateAchievementPreview(form);
