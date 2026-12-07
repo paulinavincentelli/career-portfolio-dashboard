@@ -114,6 +114,19 @@ def validate_workspace(state, snapshot=False):
                         raise ValueError("Invalid résumé selection.")
                 if record.get("kind") == "upload":
                     validate_attachment(record.get("attachment"))
+                supporting = record.get("supporting")
+                if supporting is not None:
+                    if not isinstance(supporting, list) or len(supporting) > 20:
+                        raise ValueError("Invalid supporting documents.")
+                    seen = set()
+                    for document in supporting:
+                        if (not checked_fields(document, ("id", "name", "type", "data"))
+                                or not document["id"].strip() or document["id"] in seen):
+                            raise ValueError("Invalid supporting document.")
+                        seen.add(document["id"])
+                        if not isinstance(document.get("title", ""), str) or not isinstance(document.get("added", ""), str):
+                            raise ValueError("Invalid supporting document.")
+                        validate_attachment(document)
                 if record.get("snapshot") is not None:
                     validate_workspace(record["snapshot"], snapshot=True)
     if not snapshot:

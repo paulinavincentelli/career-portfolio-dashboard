@@ -103,6 +103,7 @@ function validData(data) {
     Array.isArray(resume[key]) && resume[key].every(id => typeof id === "string")
   ) && (!resume.added || Number.isFinite(Date.parse(resume.added))) &&
     (resume.kind !== "upload" || validResumeAttachment(resume.attachment)) &&
+    validSupportingDocuments(resume.supporting) &&
     (resume.kind !== "cover-letter" || validCoverLetter(resume)) &&
     (!resume.snapshot || validData({...resume.snapshot,resumes:[]})));
 }
@@ -366,13 +367,34 @@ function overview() {
     ["Skills",state.skills.length,"Areas of expertise","tag","skills"],
     ["Saved résumés",savedResumeRecords().length,"Tailored versions","file","saved"]
   ];
-  return head("Career Portfolio Dashboard","") +
+  const rolePreview = state.roles.slice(0,2);
+  const orderedSkills = sortedSkills();
+  const skillCategories = skillCategoryNames();
+  const pageHead =
+    '<div class="page-head"><div><h1>Career Portfolio Dashboard</h1>' +
+    '<p>Organize your career and assemble tailored résumés. All your data stays on this computer.</p></div></div>';
+  const skillPreview = skillCategories.map(category=>{
+    const group=orderedSkills.filter(skill=>skillCategory(skill)===category);
+    return '<section class="skill-category" aria-label="'+e(category)+' skills">' +
+      '<div class="skill-category-heading"><h2>'+e(category)+'</h2><span>'+group.length+' skills</span></div>' +
+      '<div class="skill-grid-inner">'+group.map(skill=>{
+        const index=orderedSkills.indexOf(skill)+1;
+        return '<article class="skill"><span class="saved-number" aria-label="Skill '+index+' of '+orderedSkills.length+'">'+index+'</span>' +
+          '<div class="skill-content">'+skillAddedDate(skill)+'<strong>'+e(skill.name)+'</strong>'+badge(skillCategory(skill))+'</div>' +
+          btn("Edit","edit-skill",{variant:"quiet",id:skill.id})+'</article>';
+      }).join("")+'</div></section>';
+  }).join("");
+  return pageHead +
+    (current?'<section class="hero"><div class="hero-art" aria-hidden="true"><div class="orbit"></div><div class="orbit"></div><div class="orbit"></div><div class="orbit"></div><span class="orbit-track"><span class="orbit-point"></span></span><span class="orbit-track tilted"><span class="orbit-point"></span></span></div><div class="hero-content"><div class="hero-label">'+icon("brief")+(current.current?'CURRENT ROLE':'EXPERIENCE')+'</div>'+(state.profile.name.trim()?'<p class="hero-name">'+e(state.profile.name.trim())+'</p>':'')+'<h2>'+e(current.title)+'</h2><p>'+[current.company,current.location,current.dates].filter(Boolean).map(e).join(' <span>·</span> ')+'</p>'+navBtn("View experience","experience","hero-button")+'</div></section>':'')+
     '<div class="overview-paths" aria-label="Choose where to start">'+
       '<section class="panel overview-path"><div><h2>Build a résumé</h2><p>Turn your experience and achievements into a tailored résumé.</p></div>'+btn("Build a résumé","new-resume",{variant:"primary",symbol:"file"})+'</section>'+
       '<section class="panel overview-path"><div><h2>Save a job</h2><p>Keep a posting and your notes together in Saved jobs.</p></div>'+navBtn("Save a job","roles","","brief")+'</section>'+
     '</div><section class="panel overview-next" aria-label="Recommended next step"><div><span>Recommended next step</span><h2>'+e(nextTitle)+'</h2><p>'+e(nextText)+'</p></div>'+nextAction+'</section>'+
-    (current?'<section class="hero"><div class="hero-art" aria-hidden="true"><div class="orbit"></div><div class="orbit"></div><div class="orbit"></div><div class="orbit"></div><span class="orbit-point first"></span><span class="orbit-point last"></span></div><div class="hero-content"><div class="hero-label">'+icon("brief")+(current.current?'CURRENT ROLE':'EXPERIENCE')+'</div>'+(state.profile.name.trim()?'<p class="hero-name">'+e(state.profile.name.trim())+'</p>':'')+'<h2>'+e(current.title)+'</h2><p>'+[current.company,current.location,current.dates].filter(Boolean).map(e).join(' <span>·</span> ')+'</p>'+navBtn("View experience","experience","hero-button")+'</div></section>':'')+
-    '<div class="metrics">'+metrics.map(([label,count,sub,symbol,link])=>'<a href="#'+link+'" class="metric"><div class="metric-top"><span class="metric-icon">'+icon(symbol)+'</span><span>'+e(label)+'</span></div><strong>'+count+'</strong><small>'+e(sub)+'</small></a>').join("")+'</div>';
+    '<div class="metrics">'+metrics.map(([label,count,sub,symbol,link])=>'<a href="#'+link+'" class="metric"><div class="metric-top"><span class="metric-icon">'+icon(symbol)+'</span><span>'+e(label)+'</span></div><strong>'+count+'</strong><small>'+e(sub)+'</small></a>').join("")+'</div>'+
+    sectionTitle("Experience","Manage your work experience and the achievements attached to each.",btn("Add Work Experience","edit-role",{variant:"primary",symbol:"plus"}))+
+    '<div class="role-list">'+(rolePreview.length?rolePreview.map(role=>'<article class="panel role-card"><span class="metric-icon">'+icon("brief")+'</span><div><p class="role-company">'+e(role.company)+(role.current?tag("Current","wireless"):"")+'</p><h2>'+e(role.title)+'</h2><p>'+[role.dates,role.location].filter(Boolean).map(e).join(" · ")+'</p><button class="plain inline-link" data-action="role-achievements" data-id="'+e(role.id)+'">'+state.achievements.filter(item=>item.role===role.id).length+' achievements</button></div>'+btn("Edit","edit-role",{id:role.id})+'</article>').join(""):empty("No experience yet","Add an experience to organize your work history."))+'</div>'+
+    sectionTitle("Skills",state.skills.length+" skills · "+skillCategoryNames().length+" categories",btn("Add skill","edit-skill",{variant:"primary",symbol:"plus"}))+
+    '<div class="skill-grid">'+(skillPreview || '<div class="empty">Add skills to describe your areas of expertise.</div>')+'</div>';
 }
 function sortAchievementTable(items) {
   const value = item => {
@@ -456,7 +478,8 @@ function newDraft() {
     id:null,name:"",target:"",description:"",summary:state.profile.summary,
     roles:state.roles.map(item=>item.id),
     achievements:state.roles.flatMap(role=>sortAchievements(state.achievements.filter(item=>item.role===role.id&&eligibleAchievement(item))).slice(0,2).map(item=>item.id)),
-    skills:state.skills.slice(0,8).map(item=>item.id)
+    skills:state.skills.slice(0,8).map(item=>item.id),
+    supporting:[]
   };
 }
 function builder() {
@@ -467,7 +490,7 @@ function builder() {
   const eligibilityNotice = blockedCount ? '<p class="eligibility-notice" role="status">'+blockedCount+
     ' previously selected achievement(s) need a parent experience, date, XYZ details, or review. Complete them to include them in the preview and exported résumé.</p>' : "";
   return head("Résumé builder","Choose your content and see how the résumé reads as you edit.",
-      '<div class="button-group">'+btn("Save draft","save-resume",{symbol:"file"})+btn("Print / Save PDF","print",{variant:"primary",symbol:"download"})+'</div>') +
+      '<div class="button-group">'+btn("Save draft","save-resume",{symbol:"file"})+btn("Upload résumé","upload-resume",{symbol:"upload"})+btn("Print / Save PDF","print",{variant:"primary",symbol:"download"})+'</div>') +
     eligibilityNotice+'<div class="studio"><div class="studio-controls"><div id="ats-builder-summary">'+atsBuilderSummary(draft)+'</div>'+
     '<section class="panel editor-panel">'+sectionTitle("Target role","Use a job description to suggest relevant achievements.")+
     '<div class="form-grid">'+field("Draft name","name",draft.name,{draft:true,placeholder:"e.g., Engineering leadership résumé"})+
@@ -478,7 +501,8 @@ function builder() {
     '<section class="panel editor-panel">'+sectionTitle("Experience and achievements","Select achievements linked to an experience with a date, complete XYZ details, and cleared review.")+
     '<div id="resume-options">'+resumeOptions()+'</div></section>'+
     '<section class="panel editor-panel">'+sectionTitle("Skills","Select the capabilities relevant to this role.")+
-    '<div class="check-list">'+itemsFor("skills").map(skill=>check("skills",skill.id,skill.name,draft.skills)).join("")+'</div></section></div>'+
+    '<div class="check-list">'+itemsFor("skills").map(skill=>check("skills",skill.id,skill.name,draft.skills)).join("")+'</div></section>'+
+    supportingDocumentsPanel()+'</div>'+
     '<section class="preview-column"><div class="preview-head"><div><h2>Live preview</h2><p>Updates as you edit</p></div>'+tag("US Letter")+'</div><div class="preview-body" id="preview">'+resumePaper()+'</div></section></div>';
 }
 function check(key,id,label,selected,extra="",disabled=false) {
@@ -538,6 +562,14 @@ function validResumeAttachment(file) {
     /^[A-Za-z0-9+/]+={0,2}$/.test(file.data.split(',')[1] || "") &&
     file.data.split(',')[1].length===Math.ceil(file.size/3)*4;
 }
+function validSupportingDocuments(list){
+  if(list===undefined||list===null) return true;
+  return Array.isArray(list) && list.every(item =>
+    typeof item.id==="string" && item.id.trim().length>0 &&
+    (item.title===undefined||typeof item.title==="string") &&
+    (item.added===undefined||typeof item.added==="string") &&
+    validResumeAttachment(item));
+}
 async function storeResume(item,message,base=workspaceRevision) {
   const resumes=[...state.resumes.filter(saved=>saved.id!==item.id),item];
   try {await commitWorkspace({...state,resumes},message,base);}
@@ -586,18 +618,87 @@ function uploadResume() {
     } finally {button.disabled=false;button.textContent="Upload résumé";}
   });
 }
+function attachmentBytes(attachment){return Uint8Array.from(atob(attachment.data.split(',')[1]),char=>char.charCodeAt(0));}
+function attachmentUrl(attachment){return URL.createObjectURL(new Blob([attachmentBytes(attachment)],{type:attachment.type}));}
+function attachmentPreview(attachment,url,title,page=1) {
+  const safePage=Math.max(1,Math.min(20,Number.isInteger(page)?page:1));
+  return attachment.type==="text/plain"?'<pre class="uploaded-resume-text">'+e(new TextDecoder().decode(attachmentBytes(attachment)))+'</pre>':
+    attachment.type==="application/pdf"?'<iframe class="uploaded-resume-preview" title="'+e(title)+'" src="'+e(url)+'#page='+safePage+'"></iframe>':
+    '<p>Download the original DOCX to view or edit it in your document app.</p>';
+}
 function openUploadedResume(item,page=1) {
   const attachment=item.attachment;
   if (!validResumeAttachment(attachment)) {notify("This résumé file is unavailable. Please upload it again.");return;}
-  const bytes=Uint8Array.from(atob(attachment.data.split(',')[1]),char=>char.charCodeAt(0));
-  const url=URL.createObjectURL(new Blob([bytes],{type:attachment.type}));
+  const url=attachmentUrl(attachment);
   modal(item.name,'<div class="dialog-body form-grid"><p>'+e(attachment.name)+' · Uploaded '+e(dateDisplay(item.added || item.updated))+'</p>'+
-    (attachment.type==="text/plain"?'<pre class="uploaded-resume-text">'+e(new TextDecoder().decode(bytes))+'</pre>':
-      attachment.type==="application/pdf"?'<iframe class="uploaded-resume-preview" title="Résumé PDF preview" src="'+e(url+'#page='+Math.max(1,Math.min(20,Number.isInteger(page)?page:1)))+'"></iframe>':
-      '<p>Download the original DOCX to view or edit it in your document app.</p>')+
+    attachmentPreview(attachment,url,"Résumé PDF preview",page)+
     '<p class="muted">This is your original file. Use New résumé to create a separate, editable builder draft.</p>'+
     '<a class="button primary" href="'+e(url)+'" download="'+e(attachment.name)+'">Download original</a></div>');
   dialog.addEventListener("close",()=>URL.revokeObjectURL(url),{once:true});
+}
+function supportingDocuments(record=draft){return record?.supporting ?? [];}
+function fileSizeLabel(size){
+  if(!Number.isFinite(size)||size<=0) return "";
+  return size>=1048576?(size/1048576).toFixed(1)+" MB":Math.max(1,Math.round(size/1024))+" KB";
+}
+function supportingDocumentsPanel(){
+  const documents=supportingDocuments();
+  return '<section class="panel editor-panel">'+sectionTitle("Supporting documents","Attach evidence such as a portfolio, reference letter, or certification to this résumé.",
+    btn("Upload document","upload-supporting-document",{symbol:"upload"}))+
+    (documents.length?'<div class="supporting-list">'+documents.map(item=>
+      '<div class="supporting-item"><div><strong>'+e(item.title||item.name)+'</strong><small>'+e(item.name)+' · '+e(fileSizeLabel(item.size))+' · Added '+e(dateDisplay(item.added))+'</small></div>'+
+      '<div class="button-group">'+btn("View","view-supporting-document",{variant:"quiet",id:item.id})+btn("Remove","remove-supporting-document",{variant:"quiet",id:item.id})+'</div></div>').join("")+'</div>':
+      '<p class="muted">No supporting documents yet. Upload one to keep it with this résumé.</p>')+
+    '<p class="supporting-note">Uploaded files stay on this computer and are saved with the résumé when you choose Save draft.</p></section>';
+}
+async function uploadSupportingDocumentFile(file,title="") {
+  if(!draft) throw Error("Open the résumé builder before uploading a document.");
+  const attachment=await readDocumentAttachment(file);
+  if(!validResumeAttachment(attachment)) throw Error("The file could not be saved. Please try again.");
+  const item={id:uid(),name:attachment.name,type:attachment.type,size:attachment.size,data:attachment.data,title:title.trim(),added:new Date().toISOString()};
+  draft.supporting=[...supportingDocuments(),item];
+  return item;
+}
+function uploadSupportingDocument(){
+  if(!draft) return;
+  modal("Upload supporting document",'<form id="supporting-upload-form" class="dialog-body form-grid">'+
+    '<label class="field"><span>Document file</span><input type="file" name="documentFile" accept=".pdf,.docx,.txt,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document,text/plain" required></label>'+
+    '<p class="muted">PDF, DOCX, or TXT · Up to 2 MB per file. The file stays on this computer.</p>'+
+    field("Title (optional)","title","",{placeholder:"Uses the filename if left blank"})+
+    '<p class="job-error" id="supporting-upload-error" role="alert" hidden></p><div class="dialog-actions">'+btn("Cancel","close")+
+    '<button class="button primary" type="submit">Upload document</button></div></form>');
+  const form=document.querySelector("#supporting-upload-form");
+  form.addEventListener("submit",async event=>{
+    event.preventDefault();
+    const button=form.querySelector('[type="submit"]');button.disabled=true;button.textContent="Uploading…";
+    try {
+      await uploadSupportingDocumentFile(form.elements.documentFile.files[0],form.elements.title.value);
+      if(form.isConnected){dialog.close();render();notify("Supporting document added. Save the résumé to keep it.");}
+    } catch(error) {
+      const warning=form.querySelector("#supporting-upload-error");warning.textContent=error.message;warning.hidden=false;
+    } finally {
+      if(button.isConnected){button.disabled=false;button.textContent="Upload document";}
+    }
+  });
+}
+function openSupportingDocument(id){
+  const item=supportingDocuments().find(entry=>entry.id===id);
+  if(!item||!validResumeAttachment(item)){notify("This document is unavailable. Please upload it again.");return;}
+  const url=attachmentUrl(item);
+  modal(item.title||item.name,'<div class="dialog-body form-grid"><p>'+e(item.name)+' · '+e(fileSizeLabel(item.size))+' · Added '+e(dateDisplay(item.added))+'</p>'+
+    attachmentPreview(item,url,(item.title||item.name)+" preview")+
+    '<p class="muted">This supporting document is stored with this résumé on your computer.</p>'+
+    '<a class="button primary" href="'+e(url)+'" download="'+e(item.name)+'">Download original</a></div>');
+  dialog.addEventListener("close",()=>URL.revokeObjectURL(url),{once:true});
+}
+function removeSupportingDocument(id){
+  if(!draft) return;
+  const item=supportingDocuments().find(entry=>entry.id===id);
+  if(!item) return;
+  confirmDelete("Remove supporting document?","This removes "+item.name+" from this résumé. Save the résumé to keep the change.",()=>{
+    draft.supporting=supportingDocuments().filter(entry=>entry.id!==id);
+    render();
+  });
 }
 function render() {
   const name = view();
@@ -998,6 +1099,9 @@ function confirmDelete(title,message,callback) {
 }
 const actions = {
   "upload-resume":uploadResume,
+  "upload-supporting-document":uploadSupportingDocument,
+  "view-supporting-document":id=>openSupportingDocument(id),
+  "remove-supporting-document":id=>removeSupportingDocument(id),
   "new-cover-letter":()=>editCoverLetter(),
   "upload-cover-letter":()=>uploadCoverLetter(),
   "open-cover-letter":id=>openCoverLetter(id),
@@ -1065,10 +1169,28 @@ const actions = {
     });
   }
 };
+// The dropdown menu is fixed so it can escape the nav pill's horizontal scroll clipping.
+function positionDropdownMenu(trigger){
+  if(!trigger)return;
+  const menu=trigger.closest('.nav-dropdown').querySelector('.nav-dropdown-menu');
+  if(!menu||typeof getComputedStyle!=='function'||getComputedStyle(menu).position!=='fixed')return;
+  const rect=trigger.getBoundingClientRect();
+  const width=menu.offsetWidth;
+  menu.style.left=Math.max(12,Math.min(rect.right-width,window.innerWidth-width-12))+'px';
+  menu.style.top=(rect.bottom+8)+'px';
+}
+function refreshOpenDropdowns(){
+  document.querySelectorAll('.nav-dropdown.open').forEach(d=>positionDropdownMenu(d.querySelector('.nav-dropdown-trigger')));
+}
+window.addEventListener('resize',refreshOpenDropdowns);
+window.addEventListener('scroll',refreshOpenDropdowns,true);
 document.addEventListener("click",event=>{
   const button=event.target.closest("[data-action]");
   if (button) actions[button.dataset.action]?.(button.dataset.id);
   if (event.target===dialog) dialog.close();
+  const dd=event.target.closest('.nav-dropdown-trigger');
+  if(dd){event.preventDefault();const dropdown=dd.closest('.nav-dropdown');dropdown.classList.toggle('open');if(dropdown.classList.contains('open'))positionDropdownMenu(dd);return;}
+  document.querySelectorAll('.nav-dropdown.open').forEach(d=>{if(!d.contains(event.target))d.classList.remove('open');});
 });
 document.addEventListener("keydown",event=>{
   if ((event.metaKey||event.ctrlKey)&&event.key.toLowerCase()==="k") {
@@ -1204,4 +1326,47 @@ if(browserWorkspaceReadable) {
   else {workspaceStatus="offline";if(legacyWorkspace)state=structuredClone(legacyWorkspace);render();}
 }
 }
+// Résumé hover preview: hovering "Saved résumés" in the RÉSUMÉS menu shows a preview of the saved résumés.
+(()=>{
+  if(!document||typeof document.getElementById!=='function')return;
+  const link=document.getElementById('nav-saved-resumes');
+  const panel=document.getElementById('resume-preview-panel');
+  if(!link||!panel)return;
+  const dropdown=link.closest?link.closest('.nav-dropdown'):null;
+  let hideTimer=null;
+  function render(){
+    const resumes=typeof sortedSavedResumes==='function'?sortedSavedResumes():(savedResumeRecords?savedResumeRecords():[]);
+    panel.innerHTML=resumes.length?resumes.map(item=>
+      '<div class="preview-item" data-id="'+e(item.id)+'"><strong>'+e(item.name)+'</strong>'+
+      '<span class="preview-meta">'+e(item.target||'General résumé')+'</span>'+
+      '<span class="preview-meta">'+(item.kind==='upload'&&item.attachment?e(item.attachment.name)+' · Uploaded file':'Editable builder draft')+'</span></div>').join('')
+      :'<div class="preview-empty">No saved résumés yet</div>';
+  }
+  function place(){
+    const rect=link.getBoundingClientRect();
+    panel.style.left=Math.max(12,Math.min(rect.right+6,window.innerWidth-panel.offsetWidth-12))+'px';
+    panel.style.top=Math.max(12,Math.min(rect.top,window.innerHeight-panel.offsetHeight-12))+'px';
+  }
+  function show(){
+    clearTimeout(hideTimer);hideTimer=null;
+    render();
+    panel.style.display='block';
+    place();
+  }
+  function hide(){clearTimeout(hideTimer);hideTimer=setTimeout(()=>{panel.style.display='none';},160);}
+  function hideNow(){clearTimeout(hideTimer);hideTimer=null;panel.style.display='none';}
+  link.addEventListener('mouseenter',show);
+  link.addEventListener('mouseleave',hide);
+  link.addEventListener('click',hideNow);
+  panel.addEventListener('mouseenter',show);
+  panel.addEventListener('mouseleave',hide);
+  panel.addEventListener('click',event=>{
+    const item=event.target.closest('[data-id]');
+    if(item&&item.dataset.id){hideNow();openResume(item.dataset.id,false);}
+  });
+  if(typeof document.addEventListener==='function')document.addEventListener('click',event=>{
+    if(!link.contains(event.target)&&!panel.contains(event.target))hideNow();
+  });
+  if(dropdown&&typeof MutationObserver==='function')new MutationObserver(()=>{if(!dropdown.classList.contains('open'))hideNow();}).observe(dropdown,{attributes:true,attributeFilter:['class']});
+})();
 window.careerDashboardReady=true;
