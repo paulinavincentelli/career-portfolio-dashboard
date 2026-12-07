@@ -3,7 +3,7 @@
 // Load the application as one ordered unit. A missing final script must never
 // leave the HTML shell looking like an empty portfolio.
 (()=>{
-  const bundle='dashboard.js?v=b948f501d5ad';
+  const bundle='dashboard.js?v=c601b8ed8459';
   const title=document.getElementById('startup-title');
   const status=document.getElementById('startup-status');
   const panel=title.closest('section');

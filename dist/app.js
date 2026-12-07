@@ -99,7 +99,7 @@ function validData(data) {
     Array.isArray(data[collection]) &&
     data[collection].every(record => validRecord(record, fields)) &&
     new Set(data[collection].map(record => record.id)).size === data[collection].length
-  ) && data.achievements.every(item => validAchievementDate(item.date)) && data.resumes.every(resume => ["achievements","skills","roles"].every(key =>
+  ) && data.achievements.every(item => validAchievementDate(item.date) && (!item.attachment || validResumeAttachment(item.attachment))) && data.resumes.every(resume => ["achievements","skills","roles"].every(key =>
     Array.isArray(resume[key]) && resume[key].every(id => typeof id === "string")
   ) && (!resume.added || Number.isFinite(Date.parse(resume.added))) &&
     (resume.kind !== "upload" || validResumeAttachment(resume.attachment)) &&
@@ -294,7 +294,7 @@ function importResumePreview(parsed,attachment,fileName) {
       (role.company||role.dates?'<span>'+e([role.company,role.dates].filter(Boolean).join(" · "))+'</span>':"")+
       '<small>'+count(byRole(role).length,"achievement")+'</small></li>').join("")+'</ul>':
     '<p class="muted">No roles were recognized. You can add them after the portfolio is created.</p>';
-  modal("Review your imported résumé",'<form id="import-confirm-form" class="dialog-body form-grid">'+
+  modal("Review your résumé",'<form id="import-confirm-form" class="dialog-body form-grid">'+
     '<p>Here is what we found in <strong>'+e(fileName)+'</strong>. You can edit everything after the portfolio is created.</p>'+
     '<div class="import-summary">'+
       '<div><span>Name</span><strong>'+e(parsed.profile.name||"Not found")+'</strong></div>'+
@@ -371,7 +371,7 @@ function overview() {
   const orderedSkills = sortedSkills();
   const skillCategories = skillCategoryNames();
   const pageHead =
-    '<div class="page-head"><div><h1>Career Portfolio Dashboard</h1>' +
+    '<div class="page-head"><div><h1>Overview</h1>' +
     '<p>Organize your career and assemble tailored résumés. All your data stays on this computer.</p></div></div>';
   const skillPreview = skillCategories.map(category=>{
     const group=orderedSkills.filter(skill=>skillCategory(skill)===category);
@@ -700,6 +700,56 @@ function removeSupportingDocument(id){
     render();
   });
 }
+async function uploadAchievementAttachment(file) {
+  if (!achievementEditorSession) return;
+  const attachment=await readDocumentAttachment(file);
+  if(!validResumeAttachment(attachment)) throw Error("The file could not be saved. Please try again.");
+  const item={id:uid(),name:attachment.name,type:attachment.type,size:attachment.size,data:attachment.data,added:new Date().toISOString()};
+  achievementEditorSession.values.attachment = item;
+  render();
+  notify("Document attached. Save the achievement to keep it.");
+}
+function uploadAchievementAttachmentDialog(){
+  if(!achievementEditorSession) return;
+  modal("Upload supporting document",'<form id="achievement-attachment-upload-form" class="dialog-body form-grid">'+
+    '<label class="field"><span>Document file</span><input type="file" name="documentFile" accept=".pdf,.docx,.txt,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document,text/plain" required></label>'+
+    '<p class="muted">PDF, DOCX, or TXT · Up to 2 MB per file. The file stays on this computer.</p>'+
+    '<p class="job-error" id="achievement-attachment-upload-error" role="alert" hidden></p><div class="dialog-actions">'+btn("Cancel","close")+
+    '<button class="button primary" type="submit">Upload document</button></div></form>');
+  const form=document.querySelector("#achievement-attachment-upload-form");
+  form.addEventListener("submit",async event=>{
+    event.preventDefault();
+    const button=form.querySelector('[type="submit"]');button.disabled=true;button.textContent="Uploading…";
+    try {
+      await uploadAchievementAttachment(form.elements.documentFile.files[0]);
+      if(form.isConnected) dialog.close();
+    } catch(error) {
+      const warning=form.querySelector("#achievement-attachment-upload-error");warning.textContent=error.message;warning.hidden=false;
+    } finally {
+      if(button.isConnected){button.disabled=false;button.textContent="Upload document";}
+    }
+  });
+}
+function openAchievementAttachment(id){
+  if(!achievementEditorSession) return;
+  const item=achievementEditorSession.values.attachment;
+  if(!item||item.id!==id||!validResumeAttachment(item)){notify("This document is unavailable. Please upload it again.");return;}
+  const url=attachmentUrl(item);
+  modal(item.name,'<div class="dialog-body form-grid"><p>'+e(item.name)+' · '+e(fileSizeLabel(item.size))+' · Added '+e(dateDisplay(item.added))+'</p>'+
+    attachmentPreview(item,url,item.name+" preview")+
+    '<p class="muted">This document is attached to this achievement on your computer.</p>'+
+    '<a class="button primary" href="'+e(url)+'" download="'+e(item.name)+'">Download original</a></div>');
+  dialog.addEventListener("close",()=>URL.revokeObjectURL(url),{once:true});
+}
+function removeAchievementAttachment(id){
+  if(!achievementEditorSession) return;
+  const item=achievementEditorSession.values.attachment;
+  if(!item||item.id!==id) return;
+  confirmDelete("Remove attached document?","This removes "+item.name+" from this achievement. Save the achievement to keep the change.",()=>{
+    delete achievementEditorSession.values.attachment;
+    render();
+  });
+}
 function render() {
   const name = view();
   document.querySelector("#crumb").textContent = titles[name];
@@ -826,17 +876,17 @@ async function generateAchievementSuggestions(session,requested=false) {
   refreshAchievementSuggestions(session);
   try {
     const status=await fetch("/api/status").then(response=>response.json());
-    if (!status.connected) {
+    if (!status.engine) {
       if (requested) {
         openCareerConnection();
-        session.suggestionError="Connect AI, then choose Generate AI suggestions.";
+        session.suggestionError="Start Ollama on this Mac, or connect an OpenAI key, then choose Generate AI suggestions.";
       }
       return;
     }
     const result=await careerApi("achievement-suggestions",{bullet:session.originalBullet});
     if (!["outcome","measurement","approach"].every(key=>typeof result[key]==="string" && result[key].trim() && result[key].length<=4000)) throw Error("The AI returned incomplete suggestions. Please retry.");
     session.suggestions=result;
-    session.suggestionMethod="AI suggestion";
+    session.suggestionMethod=status.engine==="ollama"?"Local AI suggestion":"AI suggestion";
   } catch(error) {
     session.suggestionError=requested?error.message:"AI suggestions are unavailable. You can fill in the draft placeholders.";
   } finally {
@@ -930,9 +980,12 @@ function achievementEditor() {
     '<div id="xyz-bullet" aria-live="polite">'+xyzPreview(item)+'</div>'+
     '<p class="muted">A parent experience, date, and all three XYZ answers are required for résumé eligibility. Replace all bracketed placeholders before résumé use.</p></section>'+
     '<section class="panel achievement-evidence"><h2>Supporting evidence</h2>'+
-      field("Supporting document (optional)","source",item.source,{placeholder:"Document name, reference, or link"})+
-      '<label class="choice"><input type="checkbox" name="review"'+(item.review?" checked":"")+'> Flag for review before résumé use</label>'+
-      '<input type="hidden" name="detail" value="'+e(item.detail)+'"><input type="hidden" name="metric" value="'+e(item.metric)+'">'+
+    (item.attachment ? '<div class="supporting-list"><div class="supporting-item"><div><strong>'+e(item.attachment.name)+'</strong><small>Uploaded '+e(dateDisplay(item.updated))+'</small></div><div class="button-group">'+btn("View","view-achievement-attachment",{variant:"quiet",id:id})+btn("Remove","remove-achievement-attachment",{variant:"danger",id:id})+'</div></div></div>' : "")+
+    '<div class="button-group" style="margin-bottom:12px;flex-wrap:wrap;gap:8px;">'+
+    (item.attachment ? "" : btn("Upload document","upload-achievement-attachment",{symbol:"upload",variant:"primary"}))+
+    '<label class="field" style="flex:1;min-width:200px;"><span>Link / reference</span><input type="url" name="source" value="'+e((item.source || "").replace(/^Imported r[ée]sum[ée]?$/i, ""))+'" placeholder="https://example.com/document-or-reference"></label>'+
+    '</div>'+
+    '<input type="hidden" name="detail" value="'+e(item.detail)+'"><input type="hidden" name="metric" value="'+e(item.metric)+'">'+
     '</section>'+
     '<div class="achievement-editor-actions">'+
       (id?btn("Delete achievement","delete-entry",{variant:"danger",id:"achievement:"+id}):"")+
@@ -1176,6 +1229,9 @@ const actions = {
   "upload-supporting-document":uploadSupportingDocument,
   "view-supporting-document":id=>openSupportingDocument(id),
   "remove-supporting-document":id=>removeSupportingDocument(id),
+  "upload-achievement-attachment":uploadAchievementAttachmentDialog,
+  "view-achievement-attachment":id=>openAchievementAttachment(id),
+  "remove-achievement-attachment":id=>removeAchievementAttachment(id),
   "new-cover-letter":()=>editCoverLetter(),
   "upload-cover-letter":()=>uploadCoverLetter(),
   "open-cover-letter":id=>openCoverLetter(id),
@@ -1373,9 +1429,10 @@ document.addEventListener("submit",async event=>{
     if (type==="achievement") {
       if (!record.date || !validAchievementDate(record.date)) return notify("Enter a valid achievement date.");
       if (!state.roles.some(role=>role.id===record.role)) return notify("Choose a parent experience for this achievement.");
-      record.review=data.has("review");
+      record.source=values.source || "";
       if (!missingXYZ(record).length) record.detail=achievementBullet(record);
       record.metric=record.measurement || record.metric || "";
+      if (achievementEditorSession?.values?.attachment) record.attachment = achievementEditorSession.values.attachment;
       updateDraft=snapshot=>{snapshot.achievements=snapshot.achievements.map(item=>item.id===id?structuredClone(record):item);};
     }
     if (find(key,id)) next[key]=state[key].map(item=>item.id===id?record:item);
@@ -1454,4 +1511,10 @@ if(browserWorkspaceReadable) {
   });
   if(dropdown&&typeof MutationObserver==='function')new MutationObserver(()=>{if(!dropdown.classList.contains('open'))hideNow();}).observe(dropdown,{attributes:true,attributeFilter:['class']});
 })();
+
+async function loadPortfolio(){try{const res=await fetch("/api/portfolio");if(!res.ok)throw Error("Load failed");const data=await res.json();const src=data.state||data;if(src.resumes)state.resumes=src.resumes;if(src.experiences)state.experiences=src.experiences;if(src.achievements)state.achievements=src.achievements;if(src.roles)state.roles=src.roles;if(src.skills)state.skills=src.skills;}catch(err){console.error(err);}render();refreshCareerConnection();}
+async function savePortfolio(){try{const res=await fetch("/api/portfolio",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({resumes:state.resumes,experiences:state.experiences,achievements:state.achievements,roles:state.roles,skills:state.skills})});if(!res.ok)throw Error("Save failed");}catch(err){console.error(err);}}
+function initDashboard(){try{loadPortfolio();setInterval(savePortfolio,30000);}catch(e){console.error(e);render();refreshCareerConnection();}}
+if(document.readyState==="loading"){document.addEventListener("DOMContentLoaded",initDashboard);}else{initDashboard();}
+window.addEventListener("beforeunload",savePortfolio);
 window.careerDashboardReady=true;

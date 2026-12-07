@@ -123,6 +123,43 @@ def fetch_page(url, source, identity):
     raise ValueError("Too many posting redirects.")
 
 
+def fetch_public_page(url, max_chars=20000):
+    """Fetch one public page for a job search and return its readable text."""
+    if not isinstance(url,str) or not 1<=len(url)<=700 or not url.isascii() or re.search(r"[\s\\%]",url):
+        raise ValueError("That page address is not supported.")
+    parsed=urlsplit(url)
+    if parsed.scheme!="https" or parsed.username is not None or parsed.password is not None:
+        raise ValueError("That page address is not supported.")
+    if parsed.port not in (None,443) or parsed.netloc.lower()!=parsed.hostname or parsed.hostname is None:
+        raise ValueError("That page address is not supported.")
+    target=parsed.path or "/"
+    if parsed.query: target+="?"+parsed.query
+    deadline=time.monotonic()+15
+    with closing(PinnedHTTPS(parsed.hostname,context=ssl.create_default_context(),timeout=8)) as conn:
+        conn.request("GET",target,headers={"Accept":"text/html, application/xhtml+xml","Accept-Encoding":"identity",
+            "User-Agent":"CareerPortfolioDashboard/1.0 (user-initiated local job search)"})
+        response=conn.getresponse()
+        if response.status!=200:
+            raise OSError("The page could not be read.")
+        if (response.getheader("Content-Encoding","identity").lower()!="identity" or
+                response.getheader("Content-Type","").split(";",1)[0].lower() not in {"text/html","application/xhtml+xml"}):
+            raise ValueError("That page is not a readable web page.")
+        length=response.getheader("Content-Length")
+        if length and (not length.isascii() or not length.isdigit() or len(length)>10 or int(length)>LIMIT):
+            raise ValueError("That page is too large.")
+        chunks=[]; size=0
+        while True:
+            remaining=deadline-time.monotonic()
+            if remaining<=0: raise TimeoutError("The page request expired.")
+            chunk=response.read1(min(65536,LIMIT+1-size))
+            if not chunk: break
+            size+=len(chunk)
+            if size>LIMIT: raise ValueError("That page is too large.")
+            chunks.append(chunk)
+    page=Blocks(b"".join(chunks).decode("utf-8",errors="replace"))
+    return "\n".join(line for _,line in page.rows if line)[:max_chars]
+
+
 class Blocks(HTMLParser):
     """Nonexecuting HTML -> plain text, headings, job schema, and apply links."""
     def __init__(self,content):

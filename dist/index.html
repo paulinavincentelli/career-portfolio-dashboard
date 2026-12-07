@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Career Portfolio Dashboard</title>
+<title>Overview</title>
 <meta name="description" content="Organize your career and assemble tailored résumés.">
 <link rel="stylesheet" href="style.css">
 </head>
@@ -13,10 +13,6 @@
   <div class="nav-brand"><a href="#overview" class="nav-brand-link"><span class="brand-mark" data-icon="layers"></span><span class="brand-title">Career Portfolio</span></a></div>
   <div class="nav-center">
     <a href="#overview" data-view="overview">OVERVIEW</a>
-    <a href="#experience" data-view="experience">EXPERIENCE</a>
-    <a href="#achievements" data-view="achievements">ACHIEVEMENTS</a>
-    <a href="#roles" data-view="roles">ROLES</a>
-    <a href="#skills" data-view="skills">SKILLS</a>
     <div class="nav-dropdown">
       <button class="nav-dropdown-trigger" type="button">RÉSUMÉS <span class="nav-dropdown-arrow" aria-hidden="true">⌄</span></button>
       <div class="nav-dropdown-menu">
@@ -25,12 +21,16 @@
         <a href="#cover-letters" data-view="cover-letters">Cover letters</a>
       </div>
     </div>
-    <a href="#ai" data-view="ai">AI</a>
+    <a href="#experience" data-view="experience">EXPERIENCE</a>
+    <a href="#achievements" data-view="achievements">ACHIEVEMENTS</a>
+    <a href="#roles" data-view="roles">ROLES</a>
+    <a href="#skills" data-view="skills">SKILLS</a>
     <a href="?demo#overview" class="nav-demo demo-link">DEMO</a>
     <button class="plain nav-button" type="button" data-action="data">MANAGE DATA</button>
   </div>
   <div class="nav-right">
     <button class="plain nav-profile" type="button" aria-label="Edit résumé profile" data-action="profile"><span class="avatar" id="initials"></span><span><strong id="profile-name"></strong><small>Edit résumé profile</small></span></button>
+    <a href="#ai" class="button primary nav-cta" style="background:#FAD2D8;border-color:#FAD2D8;color:#18181B;">Ask MØLLY</a>
     <a href="#builder" class="button primary nav-cta">BUILD A RÉSUMÉ</a>
   </div>
   <button id="menu" class="plain icon-button mobile nav-toggle" type="button" aria-label="Toggle navigation" aria-expanded="false" data-action="menu"><span data-icon="menu"></span></button>
@@ -43,7 +43,10 @@
   </header>
   <main id="main" tabindex="-1"><section class="panel startup-panel" aria-labelledby="startup-title"><h1 id="startup-title">Loading dashboard…</h1><p id="startup-status" role="status">Opening your local workspace. If loading does not finish, reload the dashboard.</p><button class="button" type="button" onclick="location.reload()">Reload dashboard</button><noscript><p>Enable JavaScript to open the dashboard. Your saved portfolio remains on your Mac.</p></noscript></section></main>
 </div>
-<dialog id="dialog" aria-labelledby="dialog-title"></dialog>
+<dialog id="dialog" aria-labelledby="dialog-title">
+  <div class="dialog-head"><h2 id="dialog-title"></h2><button class="plain icon-button" type="button" onclick="document.getElementById('dialog').close()" aria-label="Close"><span data-icon="close"></span></button></div>
+  <div class="dialog-body"></div>
+</dialog>
 <div class="toast" role="status" id="toast" hidden></div>
 <script src="startup.js" onerror="document.getElementById('startup-title').textContent='Dashboard could not start';document.getElementById('startup-status').textContent='A required application file did not load. Reload the dashboard to try again. Your saved portfolio has not been changed.'"></script>
 </body>

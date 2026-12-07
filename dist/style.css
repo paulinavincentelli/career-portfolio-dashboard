@@ -447,8 +447,9 @@ th[aria-sort="descending"] .sort-heading:hover .sort-down{border-top-color:#444}
 .qualification-source{padding:0 23px 20px}
 .qualification-source p{font-size:.85rem;margin-top:8px}
 .qualification-grid{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:30px;padding:24px;border-top:1px solid var(--line)}
+.qualification-grid > div{min-width:0}
 .qualification-grid h3{font-size:1.1rem;margin:0 0 14px}
-.qualification-grid ul{padding-left:20px;display:grid;gap:12px;line-height:1.6;overflow-wrap:anywhere}
+.qualification-grid ul{padding-left:20px;display:grid;gap:12px;line-height:1.6;overflow-wrap:anywhere;word-break:break-word}
 .qualification-grid .muted{line-height:1.6}
 @media(max-width:760px){.qualification-grid{grid-template-columns:minmax(0,1fr);padding:16px}.qualification-source{padding:0 16px 16px}.job-qualifications>.section-head{flex-wrap:wrap}}
 .interested-role-identity{display:flex;align-items:center;gap:18px;min-width:0}

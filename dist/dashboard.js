@@ -75,7 +75,8 @@ const careerSeed = {
 const jobSearch = {
   query:"", posting:"", source:"portfolio", jobs:[], selected:null, report:null,
   busy:false, matching:false, error:"", note:"", careerUrl:"",
-  connected:false, model:"gpt-5.4", available:false, manualPostingUrl:""
+  connected:false, model:"gpt-5.4", available:false, manualPostingUrl:"",
+  engine:"", ollamaModel:""
 };
 let jobSearchTimer;
 let jobSearchVersion = 0;
@@ -536,9 +537,18 @@ async function refreshCareerConnection() {
     const result=await response.json();
     jobSearch.connected=result.connected;
     jobSearch.model=result.model;
+    jobSearch.engine=result.engine||"";
+    jobSearch.ollamaModel=result.ollama?.model||"";
     jobSearch.available=true;
   } catch {jobSearch.available=false;}
   if (view()==="roles") render();
+}
+function jobEngineNote() {
+  if (jobSearch.engine==="ollama") return '<p class="job-result-note">Answered by the local Ollama model '+
+    e(jobSearch.ollamaModel||"on this Mac")+'. Profiles and postings stay on this computer.</p>';
+  if (jobSearch.engine==="openai") return '<p class="job-result-note">Answered by OpenAI ('+e(jobSearch.model)+
+    '). API usage is billed separately from ChatGPT.</p>';
+  return '<p class="job-result-note">No AI is answering yet. Start Ollama on this Mac, or connect an OpenAI key.</p>';
 }
 function searchPage() {
   const selectedSource = state.resumes.some(item=>item.id===jobSearch.source && item.kind!=="upload" && item.kind!=="cover-letter") ? jobSearch.source : "portfolio";
@@ -555,8 +565,9 @@ function searchPage() {
   }
   return heading+tabs+
     '<div class="roles-discovery-heading"><div class="button-group"><h2>Find jobs</h2>'+
-    btn(jobSearch.connected?"AI connection":"Connect AI","connect-career-ai",{symbol:"spark",variant:"quiet"})+
-    '</div><p>Search career pages or paste a posting, then save the jobs you want to review.</p></div>'+
+    btn(jobSearch.engine?"AI connection":"Connect AI","connect-career-ai",{symbol:"spark",variant:"quiet"})+
+    '</div><p>Search career pages or paste a posting, then save the jobs you want to review.</p>'+
+    jobEngineNote()+'</div>'+
     '<div class="job-search-options"><section class="panel job-search-option">'+
     '<form id="company-search-form" class="form-grid"><label class="field"><span>Search</span>'+
     '<input type="search" id="job-query" placeholder="Company or role, e.g., Acme or Platform Engineering" value="'+e(jobSearch.query)+'" maxlength="1000"></label>'+
@@ -656,7 +667,7 @@ async function runCareerSearch() {
   clearTimeout(jobSearchTimer);
   const query=jobSearch.query.trim();
   if (!query) {jobSearch.error="Enter a company or role.";refreshSearchView();return;}
-  if (!jobSearch.connected) {openCareerConnection();return;}
+  if (!jobSearch.engine) {openCareerConnection();return;}
   const version=++jobSearchVersion;
   ++jobMatchVersion;
   jobSearchController?.abort();
@@ -690,6 +701,17 @@ async function importJobPosting() {
       if (["open","partial"].includes(result.status) && result.job?.title && result.job?.company) {
         jobSearch.jobs=[{...result.job,local_posting:true}];
         jobSearch.note=result.message || "Review the details from the employer’s posting before saving.";
+      } else if (jobSearch.engine==="ollama") {
+        // The local reader only knows a few employer routes, so the local model reads other postings.
+        const read=await careerApi("posting",{url:input},jobSearchController.signal);
+        if(version!==jobSearchVersion)return;
+        if (read.jobs?.length) {
+          jobSearch.jobs=read.jobs;
+          jobSearch.note=read.summary || "Read from the employer’s posting by the local model. Review it before saving.";
+        } else {
+          jobSearch.error=(read.summary || "The posting could not be read.")+" You can add it manually.";
+          jobSearch.manualPostingUrl=publicJobLink(input);
+        }
       } else {
         jobSearch.error=(result.message || "The posting could not be read locally.")+" You can add it manually.";
         jobSearch.manualPostingUrl=publicJobLink(input);
@@ -713,10 +735,10 @@ function selectJob(index) {
   jobSearch.selected=index;jobSearch.report=localJobReport(jobSearch.jobs[index]);jobSearch.matching=false;
   refreshSearchView();
   if (rolesPane==="find") document.querySelector("#job-details")?.scrollIntoView({behavior:"smooth",block:"start"});
-  if(jobSearch.connected && !jobSearch.jobs[index].sample && !jobSearch.jobs[index].local_posting) analyzeJob();
+  if(jobSearch.engine && !jobSearch.jobs[index].sample && !jobSearch.jobs[index].local_posting) analyzeJob();
 }
 async function analyzeJob() {
-  if(!jobSearch.connected){openCareerConnection();return;}
+  if(!jobSearch.engine){openCareerConnection();return;}
   const job=jobSearch.jobs[jobSearch.selected];
   if(!job || jobSearch.matching)return;
   const version=++jobMatchVersion;
@@ -734,7 +756,7 @@ async function analyzeJob() {
   finally{if(version===jobMatchVersion){jobSearch.matching=false;refreshSearchView();}}
 }
 async function analyzeSavedJob() {
-  if(!jobSearch.connected){openCareerConnection();return;}
+  if(!jobSearch.engine){openCareerConnection();return;}
   const review=savedJobReview;
   const job=interestedRoles().find(item=>item.id===review?.id);
   if (!job || review.matching) return;
@@ -780,12 +802,25 @@ function clearJobSample() {
   jobSearch.matching=false;jobSearch.error="";
   refreshSearchView();
 }
-function openCareerConnection() {
+async function openCareerConnection() {
+  const local=jobSearch.engine==="ollama";
+  let modelOptions='<option value="">Loading…</option>';
+  try {
+    const res=await fetch("/api/models?provider=openai");
+    if(res.ok) {
+      const data=await res.json();
+      modelOptions=data.models.map(m=>'<option value="'+e(m)+'"'+(m===jobSearch.model?' selected':'')+'>'+e(m)+'</option>').join("");
+    }
+  } catch(_) {
+    modelOptions=['gpt-6-astra','gpt-6','gpt-6-mini','gpt-5','gpt-5-mini','gpt-4.1','gpt-4.1-mini','gpt-4o','gpt-4o-mini','o1-preview','o1-mini','o3-mini'].map(m=>'<option value="'+m+'"'+(m===jobSearch.model?' selected':'')+'>'+m+'</option>').join("");
+  }
   modal("AI connection",'<form class="dialog-body form-grid" id="career-connection-form">'+
-    '<p>Connect OpenAI to search career pages, compare résumés, and suggest XYZ achievement rewrites. Searches send the selected profile’s professional content; achievement suggestions send only the original bullet. Contact fields are excluded from search profiles. API usage is billed separately from ChatGPT.</p>'+
-    '<p class="muted">Your key is held only in the local server’s memory for this session.</p>'+
+    '<p>Job search, résumé matching, and achievement suggestions are answered by the local Ollama model on this Mac, or by an OpenAI key. Searches send the selected profile’s professional content; achievement suggestions send only the original bullet. Contact fields are excluded from search profiles.</p>'+
+    (local?'<p class="muted">The local model '+e(jobSearch.ollamaModel||"")+' is answering now, so your profile and postings stay on this computer.</p>':
+      '<p class="muted">Start Ollama with <code>ollama serve</code> to answer locally, free and private.</p>')+
+    '<p class="muted">An OpenAI key is held only in the local server’s memory for this session. API usage is billed separately from ChatGPT.</p>'+
     '<label class="field"><span>OpenAI API key</span><input type="password" name="apiKey" required autocomplete="off" placeholder="Enter your API key"></label>'+
-    '<label class="field"><span>Model</span><input name="model" value="'+e(jobSearch.model)+'" required></label>'+
+    '<label class="field"><span>Model</span><select name="model" required>'+modelOptions+'</select></label>'+
     '<p id="career-connect-error" class="job-error" hidden></p>'+
     '<div class="dialog-actions">'+(jobSearch.connected?btn("Disconnect","disconnect-career-ai",{variant:"quiet"}):"")+
     '<button class="button primary" type="submit">Connect AI</button></div></form>');
@@ -801,6 +836,7 @@ document.addEventListener("submit",async event=>{
       const result=await careerApi("connect",{key:form.elements.apiKey.value,model:form.elements.model.value});
       form.elements.apiKey.value="";
       jobSearch.connected=result.connected;jobSearch.model=result.model;
+      jobSearch.engine=result.connected?"openai":"ollama";
       dialog.close();refreshSearchView();notify("AI configured for this local session");
     } catch(error){
       const warning=document.querySelector("#career-connect-error");
@@ -818,7 +854,7 @@ document.addEventListener("input",event=>{
     clearTimeout(jobSearchTimer);
     // Invalidate older results immediately, before the next debounced search.
     ++jobSearchVersion;jobSearchController?.abort();jobSearch.busy=false;
-    if(jobSearch.connected && jobSearch.query.trim().length>=2){
+    if(jobSearch.engine && jobSearch.query.trim().length>=2){
       jobSearchTimer=setTimeout(runCareerSearch,1200);
     }
   }
@@ -909,7 +945,7 @@ document.addEventListener("click",event=>{
   }
   if(target.dataset.action==="analyze-job")analyzeJob();
   if(target.dataset.action==="disconnect-career-ai"){
-    careerApi("disconnect",{}).then(()=>{jobSearch.connected=false;dialog.close();refreshSearchView();})
+    careerApi("disconnect",{}).then(()=>{jobSearch.connected=false;dialog.close();refreshCareerConnection();})
       .catch(error=>notify(error.message));
   }
 });
@@ -1912,7 +1948,7 @@ function validData(data) {
     Array.isArray(data[collection]) &&
     data[collection].every(record => validRecord(record, fields)) &&
     new Set(data[collection].map(record => record.id)).size === data[collection].length
-  ) && data.achievements.every(item => validAchievementDate(item.date)) && data.resumes.every(resume => ["achievements","skills","roles"].every(key =>
+  ) && data.achievements.every(item => validAchievementDate(item.date) && (!item.attachment || validResumeAttachment(item.attachment))) && data.resumes.every(resume => ["achievements","skills","roles"].every(key =>
     Array.isArray(resume[key]) && resume[key].every(id => typeof id === "string")
   ) && (!resume.added || Number.isFinite(Date.parse(resume.added))) &&
     (resume.kind !== "upload" || validResumeAttachment(resume.attachment)) &&
@@ -2107,7 +2143,7 @@ function importResumePreview(parsed,attachment,fileName) {
       (role.company||role.dates?'<span>'+e([role.company,role.dates].filter(Boolean).join(" · "))+'</span>':"")+
       '<small>'+count(byRole(role).length,"achievement")+'</small></li>').join("")+'</ul>':
     '<p class="muted">No roles were recognized. You can add them after the portfolio is created.</p>';
-  modal("Review your imported résumé",'<form id="import-confirm-form" class="dialog-body form-grid">'+
+  modal("Review your résumé",'<form id="import-confirm-form" class="dialog-body form-grid">'+
     '<p>Here is what we found in <strong>'+e(fileName)+'</strong>. You can edit everything after the portfolio is created.</p>'+
     '<div class="import-summary">'+
       '<div><span>Name</span><strong>'+e(parsed.profile.name||"Not found")+'</strong></div>'+
@@ -2184,7 +2220,7 @@ function overview() {
   const orderedSkills = sortedSkills();
   const skillCategories = skillCategoryNames();
   const pageHead =
-    '<div class="page-head"><div><h1>Career Portfolio Dashboard</h1>' +
+    '<div class="page-head"><div><h1>Overview</h1>' +
     '<p>Organize your career and assemble tailored résumés. All your data stays on this computer.</p></div></div>';
   const skillPreview = skillCategories.map(category=>{
     const group=orderedSkills.filter(skill=>skillCategory(skill)===category);
@@ -2513,6 +2549,56 @@ function removeSupportingDocument(id){
     render();
   });
 }
+async function uploadAchievementAttachment(file) {
+  if (!achievementEditorSession) return;
+  const attachment=await readDocumentAttachment(file);
+  if(!validResumeAttachment(attachment)) throw Error("The file could not be saved. Please try again.");
+  const item={id:uid(),name:attachment.name,type:attachment.type,size:attachment.size,data:attachment.data,added:new Date().toISOString()};
+  achievementEditorSession.values.attachment = item;
+  render();
+  notify("Document attached. Save the achievement to keep it.");
+}
+function uploadAchievementAttachmentDialog(){
+  if(!achievementEditorSession) return;
+  modal("Upload supporting document",'<form id="achievement-attachment-upload-form" class="dialog-body form-grid">'+
+    '<label class="field"><span>Document file</span><input type="file" name="documentFile" accept=".pdf,.docx,.txt,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document,text/plain" required></label>'+
+    '<p class="muted">PDF, DOCX, or TXT · Up to 2 MB per file. The file stays on this computer.</p>'+
+    '<p class="job-error" id="achievement-attachment-upload-error" role="alert" hidden></p><div class="dialog-actions">'+btn("Cancel","close")+
+    '<button class="button primary" type="submit">Upload document</button></div></form>');
+  const form=document.querySelector("#achievement-attachment-upload-form");
+  form.addEventListener("submit",async event=>{
+    event.preventDefault();
+    const button=form.querySelector('[type="submit"]');button.disabled=true;button.textContent="Uploading…";
+    try {
+      await uploadAchievementAttachment(form.elements.documentFile.files[0]);
+      if(form.isConnected) dialog.close();
+    } catch(error) {
+      const warning=form.querySelector("#achievement-attachment-upload-error");warning.textContent=error.message;warning.hidden=false;
+    } finally {
+      if(button.isConnected){button.disabled=false;button.textContent="Upload document";}
+    }
+  });
+}
+function openAchievementAttachment(id){
+  if(!achievementEditorSession) return;
+  const item=achievementEditorSession.values.attachment;
+  if(!item||item.id!==id||!validResumeAttachment(item)){notify("This document is unavailable. Please upload it again.");return;}
+  const url=attachmentUrl(item);
+  modal(item.name,'<div class="dialog-body form-grid"><p>'+e(item.name)+' · '+e(fileSizeLabel(item.size))+' · Added '+e(dateDisplay(item.added))+'</p>'+
+    attachmentPreview(item,url,item.name+" preview")+
+    '<p class="muted">This document is attached to this achievement on your computer.</p>'+
+    '<a class="button primary" href="'+e(url)+'" download="'+e(item.name)+'">Download original</a></div>');
+  dialog.addEventListener("close",()=>URL.revokeObjectURL(url),{once:true});
+}
+function removeAchievementAttachment(id){
+  if(!achievementEditorSession) return;
+  const item=achievementEditorSession.values.attachment;
+  if(!item||item.id!==id) return;
+  confirmDelete("Remove attached document?","This removes "+item.name+" from this achievement. Save the achievement to keep the change.",()=>{
+    delete achievementEditorSession.values.attachment;
+    render();
+  });
+}
 function render() {
   const name = view();
   document.querySelector("#crumb").textContent = titles[name];
@@ -2639,17 +2725,17 @@ async function generateAchievementSuggestions(session,requested=false) {
   refreshAchievementSuggestions(session);
   try {
     const status=await fetch("/api/status").then(response=>response.json());
-    if (!status.connected) {
+    if (!status.engine) {
       if (requested) {
         openCareerConnection();
-        session.suggestionError="Connect AI, then choose Generate AI suggestions.";
+        session.suggestionError="Start Ollama on this Mac, or connect an OpenAI key, then choose Generate AI suggestions.";
       }
       return;
     }
     const result=await careerApi("achievement-suggestions",{bullet:session.originalBullet});
     if (!["outcome","measurement","approach"].every(key=>typeof result[key]==="string" && result[key].trim() && result[key].length<=4000)) throw Error("The AI returned incomplete suggestions. Please retry.");
     session.suggestions=result;
-    session.suggestionMethod="AI suggestion";
+    session.suggestionMethod=status.engine==="ollama"?"Local AI suggestion":"AI suggestion";
   } catch(error) {
     session.suggestionError=requested?error.message:"AI suggestions are unavailable. You can fill in the draft placeholders.";
   } finally {
@@ -2743,9 +2829,12 @@ function achievementEditor() {
     '<div id="xyz-bullet" aria-live="polite">'+xyzPreview(item)+'</div>'+
     '<p class="muted">A parent experience, date, and all three XYZ answers are required for résumé eligibility. Replace all bracketed placeholders before résumé use.</p></section>'+
     '<section class="panel achievement-evidence"><h2>Supporting evidence</h2>'+
-      field("Supporting document (optional)","source",item.source,{placeholder:"Document name, reference, or link"})+
-      '<label class="choice"><input type="checkbox" name="review"'+(item.review?" checked":"")+'> Flag for review before résumé use</label>'+
-      '<input type="hidden" name="detail" value="'+e(item.detail)+'"><input type="hidden" name="metric" value="'+e(item.metric)+'">'+
+    (item.attachment ? '<div class="supporting-list"><div class="supporting-item"><div><strong>'+e(item.attachment.name)+'</strong><small>Uploaded '+e(dateDisplay(item.updated))+'</small></div><div class="button-group">'+btn("View","view-achievement-attachment",{variant:"quiet",id:id})+btn("Remove","remove-achievement-attachment",{variant:"danger",id:id})+'</div></div></div>' : "")+
+    '<div class="button-group" style="margin-bottom:12px;flex-wrap:wrap;gap:8px;">'+
+    (item.attachment ? "" : btn("Upload document","upload-achievement-attachment",{symbol:"upload",variant:"primary"}))+
+    '<label class="field" style="flex:1;min-width:200px;"><span>Link / reference</span><input type="url" name="source" value="'+e((item.source || "").replace(/^Imported r[ée]sum[ée]?$/i, ""))+'" placeholder="https://example.com/document-or-reference"></label>'+
+    '</div>'+
+    '<input type="hidden" name="detail" value="'+e(item.detail)+'"><input type="hidden" name="metric" value="'+e(item.metric)+'">'+
     '</section>'+
     '<div class="achievement-editor-actions">'+
       (id?btn("Delete achievement","delete-entry",{variant:"danger",id:"achievement:"+id}):"")+
@@ -2989,6 +3078,9 @@ const actions = {
   "upload-supporting-document":uploadSupportingDocument,
   "view-supporting-document":id=>openSupportingDocument(id),
   "remove-supporting-document":id=>removeSupportingDocument(id),
+  "upload-achievement-attachment":uploadAchievementAttachmentDialog,
+  "view-achievement-attachment":id=>openAchievementAttachment(id),
+  "remove-achievement-attachment":id=>removeAchievementAttachment(id),
   "new-cover-letter":()=>editCoverLetter(),
   "upload-cover-letter":()=>uploadCoverLetter(),
   "open-cover-letter":id=>openCoverLetter(id),
@@ -3186,9 +3278,10 @@ document.addEventListener("submit",async event=>{
     if (type==="achievement") {
       if (!record.date || !validAchievementDate(record.date)) return notify("Enter a valid achievement date.");
       if (!state.roles.some(role=>role.id===record.role)) return notify("Choose a parent experience for this achievement.");
-      record.review=data.has("review");
+      record.source=values.source || "";
       if (!missingXYZ(record).length) record.detail=achievementBullet(record);
       record.metric=record.measurement || record.metric || "";
+      if (achievementEditorSession?.values?.attachment) record.attachment = achievementEditorSession.values.attachment;
       updateDraft=snapshot=>{snapshot.achievements=snapshot.achievements.map(item=>item.id===id?structuredClone(record):item);};
     }
     if (find(key,id)) next[key]=state[key].map(item=>item.id===id?record:item);
@@ -3267,4 +3360,10 @@ if(browserWorkspaceReadable) {
   });
   if(dropdown&&typeof MutationObserver==='function')new MutationObserver(()=>{if(!dropdown.classList.contains('open'))hideNow();}).observe(dropdown,{attributes:true,attributeFilter:['class']});
 })();
+
+async function loadPortfolio(){try{const res=await fetch("/api/portfolio");if(!res.ok)throw Error("Load failed");const data=await res.json();const src=data.state||data;if(src.resumes)state.resumes=src.resumes;if(src.experiences)state.experiences=src.experiences;if(src.achievements)state.achievements=src.achievements;if(src.roles)state.roles=src.roles;if(src.skills)state.skills=src.skills;}catch(err){console.error(err);}render();refreshCareerConnection();}
+async function savePortfolio(){try{const res=await fetch("/api/portfolio",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({resumes:state.resumes,experiences:state.experiences,achievements:state.achievements,roles:state.roles,skills:state.skills})});if(!res.ok)throw Error("Save failed");}catch(err){console.error(err);}}
+function initDashboard(){try{loadPortfolio();setInterval(savePortfolio,30000);}catch(e){console.error(e);render();refreshCareerConnection();}}
+if(document.readyState==="loading"){document.addEventListener("DOMContentLoaded",initDashboard);}else{initDashboard();}
+window.addEventListener("beforeunload",savePortfolio);
 window.careerDashboardReady=true;
