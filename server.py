@@ -48,7 +48,8 @@ def parse_ai_json(text):
     return json.loads(text)
 
 PROVIDERS = {
-  "openai": {"label": "OpenAI", "default_model": "gpt-6-astra", "models": ["gpt-6-astra", "gpt-6", "gpt-6-mini", "gpt-5", "gpt-5-mini", "gpt-4.1", "gpt-4.1-mini", "gpt-4o", "gpt-4o-mini", "o1-preview", "o1-mini", "o3-mini"]},
+  "openai": {"label": "OpenAI (ChatGPT)", "default_model": "gpt-6-astra", "models": ["gpt-6-astra", "gpt-6", "gpt-6-mini", "gpt-5", "gpt-5-mini", "gpt-4.1", "gpt-4.1-mini", "gpt-4o", "gpt-4o-mini", "o1-preview", "o1-mini", "o3-mini"]},
+  "anthropic": {"label": "Anthropic (Claude)", "default_model": "claude-sonnet-4-20250514", "models": ["claude-opus-4-20250514", "claude-sonnet-4-20250514", "claude-3-7-sonnet-20250219", "claude-3-5-haiku-20241022"]},
 }
 
 def obj(properties):
@@ -83,6 +84,18 @@ MATCH_INSTRUCTIONS = (
     "Missing evidence is a gap. Never invent skills or achievements. Scores are self-assessment estimates, "
     "not hiring probabilities. Explain strengths and gaps concretely. Do not assess identity, age, "
     "protected traits or inferred demographics.")
+
+ASK_MOLLY_SYSTEM = (
+    "You are answering as the candidate whose résumé/portfolio data is provided below. "
+    "Speak in the first person (\"I\", \"my\", \"me\") as if you are that person. "
+    "Answer ONLY using the provided résumé data. Do not use outside knowledge, do not guess, "
+    "and do not invent facts, skills, achievements, or employers. "
+    "If the data does not contain enough information to answer, say so plainly and ask "
+    "a clarifying question that would help you give a better answer. "
+    "You may also ask the candidate follow-up questions about their experience, skills, "
+    "or achievements when something is unclear or missing. "
+    "The person asking may be the candidate themselves or someone else (such as a recruiter) "
+    "asking about them. Always answer from the candidate's perspective.")
 
 def public_url(value):
     import ipaddress
@@ -539,6 +552,137 @@ def openai_jobs(path, payload, now):
     result = ai_ask(prompt, payload, JOBS, web=True)
     return job_results(result, now, "Live career search" if path == "/api/search" else "Imported job link")
 
+def build_ai_context(portfolio):
+    """Build a structured context string from portfolio data for the AI assistant."""
+    parts = []
+    profile = portfolio.get("profile", {}) if isinstance(portfolio, dict) else {}
+    if isinstance(profile, dict):
+        name = str(profile.get("name", "")).strip()
+        summary = str(profile.get("summary", "")).strip()
+        contact = str(profile.get("contact", "")).strip()
+        education = str(profile.get("education", "")).strip()
+        if name:
+            parts.append("Name: " + name)
+        if summary:
+            parts.append("Summary: " + summary)
+        if contact:
+            parts.append("Contact: " + contact)
+        if education:
+            parts.append("Education: " + education)
+    skills = portfolio.get("skills", []) if isinstance(portfolio, dict) else []
+    if isinstance(skills, list) and skills:
+        skill_list = []
+        for s in skills:
+            if isinstance(s, dict):
+                name = str(s.get("name", "")).strip()
+                category = str(s.get("category", "")).strip()
+                if name:
+                    skill_list.append("- " + name + (f" ({category})" if category else ""))
+        if skill_list:
+            parts.append("Skills:\n" + "\n".join(skill_list))
+    roles = portfolio.get("roles", []) if isinstance(portfolio, dict) else []
+    if isinstance(roles, list) and roles:
+        role_list = []
+        for r in roles:
+            if isinstance(r, dict):
+                title = str(r.get("title", "")).strip()
+                company = str(r.get("company", "")).strip()
+                dates = str(r.get("dates", "")).strip()
+                location = str(r.get("location", "")).strip()
+                if title:
+                    line = "- " + title
+                    if company:
+                        line += " at " + company
+                    if dates:
+                        line += " (" + dates + ")"
+                    if location:
+                        line += ", " + location
+                    role_list.append(line)
+        if role_list:
+            parts.append("Roles / Experience:\n" + "\n".join(role_list))
+    achievements = portfolio.get("achievements", []) if isinstance(portfolio, dict) else []
+    if isinstance(achievements, list) and achievements:
+        ach_list = []
+        for a in achievements:
+            if isinstance(a, dict):
+                title = str(a.get("title", "")).strip()
+                category = str(a.get("category", "")).strip()
+                metric = str(a.get("metric", "")).strip()
+                detail = str(a.get("detail", "")).strip()
+                if title:
+                    line = "- " + title
+                    if category:
+                        line += " [" + category + "]"
+                    if metric:
+                        line += " — " + metric
+                    if detail:
+                        line += ": " + detail
+                    ach_list.append(line)
+        if ach_list:
+            parts.append("Achievements:\n" + "\n".join(ach_list))
+    if not parts:
+        return "No résumé data has been entered yet."
+    return "Résumé/portfolio data:\n" + "\n\n".join(parts)
+
+
+def ask_openai_chat(prompt, system="", model=None):
+    """Send a simple chat to OpenAI (ChatGPT) and return its reply."""
+    if not API_KEY:
+        raise ValueError("Connect an OpenAI API key to use ChatGPT.")
+    use_model = model or MODEL
+    body = dict(model=use_model, store=False, instructions=system,
+        input=prompt, max_output_tokens=4000)
+    request = Request("https://api.openai.com/v1/responses", data=json.dumps(body).encode(),
+        headers={"Authorization": "Bearer " + API_KEY, "Content-Type": "application/json"})
+    try:
+        with urlopen(request, timeout=150) as response:
+            result = json.load(response)
+    except HTTPError as error:
+        body = error.read().decode("utf-8", "replace") if hasattr(error, "read") else ""
+        msg = {401: "API key rejected. Reconnect with a valid key.",
+            429: "AI usage or rate limit reached. Check API billing or retry shortly."}.get(error.code,
+            "The AI service could not complete the request (HTTP " + str(error.code) + "). " + body[:300])
+        raise ValueError(msg) from None
+    except (URLError, TimeoutError):
+        raise ValueError("The AI service could not be reached. Check your network and retry.") from None
+    if result.get("status") not in ("completed", None):
+        raise ValueError("The AI response was incomplete. Please retry.")
+    text = "".join(p.get("text", "") for item in result.get("output", []) if item.get("type") == "message"
+        for p in item.get("content", []) if p.get("type") == "output_text")
+    if not text.strip():
+        raise ValueError("OpenAI returned an empty answer. Please retry.")
+    return {"model": use_model, "reply": text}
+
+
+def ask_claude_chat(prompt, system="", model=None):
+    """Send a simple chat to Anthropic (Claude) and return its reply."""
+    if not API_KEY:
+        raise ValueError("Connect an Anthropic API key to use Claude.")
+    use_model = model or MODEL
+    body = dict(model=use_model, max_tokens=4000, system=system,
+        messages=[{"role": "user", "content": prompt}])
+    request = Request("https://api.anthropic.com/v1/messages", data=json.dumps(body).encode(),
+        headers={"x-api-key": API_KEY, "anthropic-version": "2023-06-01", "Content-Type": "application/json"})
+    try:
+        with urlopen(request, timeout=150) as response:
+            result = json.load(response)
+    except HTTPError as error:
+        body = error.read().decode("utf-8", "replace") if hasattr(error, "read") else ""
+        msg = {401: "API key rejected. Reconnect with a valid key.",
+            429: "AI usage or rate limit reached. Check API billing or retry shortly."}.get(error.code,
+            "The AI service could not complete the request (HTTP " + str(error.code) + "). " + body[:300])
+        raise ValueError(msg) from None
+    except (URLError, TimeoutError):
+        raise ValueError("The AI service could not be reached. Check your network and retry.") from None
+    text = ""
+    for block in result.get("content", []):
+        if block.get("type") == "text":
+            text += block.get("text", "")
+    if not text.strip():
+        raise ValueError("Claude returned an empty answer. Please retry.")
+    return {"model": use_model, "reply": text}
+
+
 def run(path, payload):
     now = datetime.now(timezone.utc).isoformat()
     if path == "/api/ai":
@@ -550,7 +694,27 @@ def run(path, payload):
             system = ""
         if not isinstance(system, str) or len(system) > 4000:
             raise ValueError("System instructions must be 4,000 characters or fewer.")
-        return ask_ollama(prompt.strip(), system.strip())
+        provided_portfolio = payload.get("portfolio", None)
+        if isinstance(provided_portfolio, dict):
+            portfolio = provided_portfolio
+        else:
+            try:
+                raw = PORTFOLIO.read()
+                portfolio = raw.get("state", {}) if isinstance(raw, dict) else {}
+            except (ValueError, OSError, RecursionError):
+                portfolio = {}
+        context = build_ai_context(portfolio)
+        if system.strip():
+            full_system = system.strip()
+        else:
+            full_system = ASK_MOLLY_SYSTEM + "\n\n" + context
+        requested_model = str(payload.get("model", "")).strip() or None
+        requested_provider = str(payload.get("provider", "")).strip() or None
+        if API_KEY:
+            if requested_provider == "anthropic":
+                return ask_claude_chat(prompt.strip(), full_system.strip(), requested_model)
+            return ask_openai_chat(prompt.strip(), full_system.strip(), requested_model)
+        return ask_ollama(prompt.strip(), full_system.strip())
     if path == "/api/achievement-suggestions":
         bullet = payload.get("bullet", "")
         if not isinstance(bullet, str) or not bullet.strip() or len(bullet) > 20000:
@@ -684,10 +848,91 @@ class Handler(SimpleHTTPRequestHandler):
             parsed = urlparse(self.path)
             params = parse_qs(parsed.query)
             provider = params.get("provider", [API_PROVIDER])[0]
+            if provider == "ollama":
+                try:
+                    models = ollama_candidates(True)
+                except ValueError:
+                    models = []
+                return self.respond(200, {"provider": "ollama", "models": models, "default": models[0] if models else ""})
             if provider not in PROVIDERS:
                 return self.respond(400, {"error": "Unknown AI provider."})
             return self.respond(200, {"provider": provider, "models": PROVIDERS[provider]["models"], "default": PROVIDERS[provider]["default_model"]})
         super().do_GET()
+
+    def chat_stream(self, payload):
+        """SSE stream from local Ollama, normalized to the same format as the Cloudflare Worker."""
+        prompt = payload.get("prompt", "")
+        if not isinstance(prompt, str) or not prompt.strip() or len(prompt) > 20000:
+            self.respond(400, {"error": "Enter a prompt of up to 20,000 characters."})
+            return
+        provided_portfolio = payload.get("portfolio", None)
+        if isinstance(provided_portfolio, dict):
+            portfolio = provided_portfolio
+        else:
+            try:
+                raw = PORTFOLIO.read()
+                portfolio = raw.get("state", {}) if isinstance(raw, dict) else {}
+            except (ValueError, OSError, RecursionError):
+                portfolio = {}
+        context = build_ai_context(portfolio)
+        full_system = ASK_MOLLY_SYSTEM + "\n\n" + context
+
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream")
+        self.send_header("Cache-Control", "no-cache, no-transform")
+        self.send_header("Connection", "keep-alive")
+        self.send_header("Access-Control-Allow-Origin", "*")
+        self.end_headers()
+
+        def enc(s):
+            return s.encode("utf-8")
+
+        def sse_chunk(content):
+            return f"data: {json.dumps({'choices': [{'delta': {'content': content}, 'index': 0}]})}\n\n"
+
+        try:
+            model_name = ollama_model() or "llama3.2"
+            body = json.dumps({
+                "model": model_name,
+                "messages": [
+                    {"role": "system", "content": full_system},
+                    {"role": "user", "content": prompt.strip()}
+                ],
+                "stream": True
+            }).encode("utf-8")
+            req = Request(OLLAMA_URL + "/v1/chat/completions", data=body,
+                          headers={"Content-Type": "application/json"})
+            with urlopen(req, timeout=120) as res:
+                if res.status != 200:
+                    self.wfile.write(enc(f"data: {json.dumps({'error': f'Ollama error ({res.status})'})}\n\n"))
+                    return
+                for raw_line in res:
+                    line = raw_line.decode("utf-8", "replace").strip()
+                    if not line.startswith("data: "):
+                        continue
+                    data = line[6:]
+                    if data == "[DONE]":
+                        self.wfile.write(enc("data: [DONE]\n\n"))
+                        return
+                    try:
+                        obj = json.loads(data)
+                        content = obj.get("choices", [{}])[0].get("delta", {}).get("content", "")
+                        if content:
+                            self.wfile.write(enc(sse_chunk(content)))
+                    except (ValueError, KeyError):
+                        pass
+        except (BrokenPipeError, ConnectionResetError):
+            pass
+        except (URLError, HTTPError, TimeoutError) as err:
+            try:
+                self.wfile.write(enc(f"data: {json.dumps({'error': str(err)})}\n\n"))
+            except (BrokenPipeError, ConnectionResetError):
+                pass
+        except Exception as err:
+            try:
+                self.wfile.write(enc(f"data: {json.dumps({'error': str(err)})}\n\n"))
+            except (BrokenPipeError, ConnectionResetError):
+                pass
 
     def native_posting_response(self):
         if not self.portfolio_origin_allowed(write=True):
@@ -751,6 +996,8 @@ class Handler(SimpleHTTPRequestHandler):
             if self.path == "/api/disconnect":
                 API_KEY, API_PROVIDER, MODEL = "", "openai", "gpt-5"
                 return self.respond(200, {"connected": False, "model": MODEL})
+            if self.path == "/api/chat":
+                return self.chat_stream(payload)
             if not LIMIT.acquire(blocking=False):
                 return self.respond(429, {"error": "Two AI requests are running. Please wait."})
             try:

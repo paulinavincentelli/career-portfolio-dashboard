@@ -26,7 +26,7 @@ document.querySelectorAll("[data-icon]").forEach(node => node.innerHTML = icon(n
 const escapeHtml = value => String(value ?? "").replace(/[&<>"']/g, char => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"})[char]);
 const e = escapeHtml;
 const storageKey = "career-portfolio-v1";
-const titles = {overview:"Overview",experience:"Experience",achievements:"Achievements",achievement:"Achievement editor",skills:"Skills",roles:"Roles",builder:"Résumé builder",saved:"Saved résumés","cover-letters":"Cover letters",ai:"AI assistant"};
+const titles = {overview:"Overview",experience:"Experience",achievements:"Achievements",achievement:"Achievement editor",skills:"Skills",roles:"Roles",builder:"Résumé builder",saved:"Saved résumés","cover-letters":"Cover letters",ai:"Ask MØLLY"};
 const categories = ["Leadership","Quality","Wireless","Automation","Other"];
 const skillCategories = [...categories,"Lab & Infra"].sort((a,b)=>a.localeCompare(b));
 const resumeFileTypes = {pdf:"application/pdf",docx:"application/vnd.openxmlformats-officedocument.wordprocessingml.document",txt:"text/plain"};
@@ -762,6 +762,7 @@ function render() {
   showWorkspaceStatus();
   if(name==="saved" && workspaceStatus==="ready")queueMicrotask(atsScanPending);
   if(name==="ai" && !aiState.checked)queueMicrotask(checkOllama);
+  if(name==="ai")startAiPlaceholderTyping();else stopAiPlaceholderTyping();
 }
 function field(label,name,value,{area=false,draft=false,required=false,placeholder="",type="text"}={}) {
   const attributes = ' name="'+name+'"'+(draft?' data-draft':"")+(required?' required':"")+(placeholder?' placeholder="'+e(placeholder)+'"':"");
@@ -1151,16 +1152,104 @@ function confirmDelete(title,message,callback) {
   modal(title,'<div class="dialog-body"><p>'+e(message)+'</p><div class="dialog-actions">'+btn("Cancel","close")+'<button type="button" class="button danger" id="confirm-delete">Confirm</button></div></div>');
   document.querySelector("#confirm-delete").addEventListener("click",callback,{once:true});
 }
-// ── Local AI assistant: prompts are answered by Ollama on this Mac ──
-const aiState={prompt:"",reply:"",model:"",error:"",busy:false,status:null,checked:false};
+// ── AI assistant: prompts answered by local Ollama ──
+const aiState={prompt:"",reply:"",model:"",error:"",busy:false,status:null,checked:false,selectedResumeId:"",aiResumeMenuOpen:false};
 
-async function askLocalAi(payload,signal){
-  const response=await fetch("/api/ai",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(payload),signal});
-  let result;
-  try {result=await response.json();}
-  catch {throw Error("The local dashboard server did not answer. Start server.py and retry.");}
-  if(!response.ok) throw Error(typeof result?.error==="string"?result.error:"The AI request could not be completed.");
-  return result;
+let aiTypingTimer=null;
+const aiOwnerStrings=["Tell me about your experience","What are your key skills"];const aiRecruiterStrings=["Describe the candidate's background","What skills does the candidate have"];
+
+function startAiPlaceholderTyping(){
+  stopAiPlaceholderTyping();
+  const input=document.querySelector("#ai-prompt");
+  if(!input||aiTypingDone)return;
+  const pool=[aiOwnerStrings[0],aiOwnerStrings[2],aiRecruiterStrings[0],aiRecruiterStrings[2]];
+  const s=pool[Math.floor(Math.random()*pool.length)];
+  input.classList.add("ai-typing");
+  let pos=0;
+  function step(){
+    if(aiState.busy){aiTypingTimer=setTimeout(step,300);return;}
+    if(pos<s.length){
+      pos++;
+      input.placeholder=s.slice(0,pos);
+      aiTypingTimer=setTimeout(step,70);
+    }else{
+      aiTypingTimer=setTimeout(()=>{
+        input.classList.remove("ai-typing");
+        input.placeholder="";
+        aiTypingDone=true;
+      },1500);
+    }
+  }
+  step();
+}
+
+function stopAiPlaceholderTyping(){
+  if(aiTypingTimer){clearTimeout(aiTypingTimer);aiTypingTimer=null;}
+  aiTypingDone=false;
+  const input=document.querySelector("#ai-prompt");
+  if(input){input.classList.remove("ai-typing");input.placeholder="";}
+}
+
+function filterPortfolioForResume(portfolio,resumeId){
+  if(!portfolio||!resumeId)return portfolio;
+  const resumes=Array.isArray(portfolio.resumes)?portfolio.resumes:[];
+  const resume=resumes.find(r=>r.id===resumeId);
+  if(!resume)return portfolio;
+  const roleIds=new Set(resume.roles||[]);
+  const achievementIds=new Set(resume.achievements||[]);
+  const skillIds=new Set(resume.skills||[]);
+  return {
+    profile:portfolio.profile||{},
+    roles:Array.isArray(portfolio.roles)?portfolio.roles.filter(r=>roleIds.has(r.id)):[],
+    achievements:Array.isArray(portfolio.achievements)?portfolio.achievements.filter(a=>achievementIds.has(a.id)):[],
+    skills:Array.isArray(portfolio.skills)?portfolio.skills.filter(s=>skillIds.has(s.id)):[],
+    resumes:portfolio.resumes,
+    interestedRoles:portfolio.interestedRoles||[]
+  };
+}
+
+// Configurable Ask MØLLY API endpoint. Defaults to /api/chat (local server.py).
+// Override with window.ASK_MOLLY_API_URL to point at a deployed Cloudflare Worker.
+const CHAT_API_URL = (typeof window !== "undefined" && window.ASK_MOLLY_API_URL) || "/api/chat";
+
+async function askLocalAi(payload,signal,onChunk){
+  const response=await fetch(CHAT_API_URL,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(payload),signal});
+  if(!response.ok){
+    let errMsg="The AI request could not be completed.";
+    try {const e=await response.json();errMsg=typeof e.error==="string"?e.error:errMsg;}catch{}
+    throw Error(errMsg);
+  }
+  const reader=response.body.getReader();
+  const decoder=new TextDecoder();
+  let buffer="";
+  let fullReply="";
+  let modelName="";
+  while(true){
+    const {done,value}=await reader.read();
+    if(done) break;
+    buffer+=decoder.decode(value,{stream:true});
+    const lines=buffer.split("\n");
+    buffer=lines.pop()||"";
+    for(const line of lines){
+      const trimmed=line.trim();
+      if(!trimmed.startsWith("data: ")) continue;
+      const data=trimmed.slice(6);
+      if(data==="[DONE]") continue;
+      try {
+        const json=JSON.parse(data);
+        if(json.model) modelName=json.model;
+        const content=json.choices?.[0]?.delta?.content||"";
+        if(content){
+          fullReply+=content;
+          if(onChunk) onChunk(content);
+        }
+        if(json.error) throw Error(json.error);
+      } catch(err){
+        if(err instanceof Error && err.message) throw err;
+      }
+    }
+  }
+  return {model:modelName||"llama3.2",reply:fullReply};
 }
 
 async function checkOllama(){
@@ -1179,8 +1268,8 @@ function aiStatusNote(){
   if(aiState.busy) return '<p class="supporting-note">Waiting for Ollama to finish…</p>';
   const status=aiState.status;
   if(!status) return '<p class="supporting-note">Prompts are answered by the Ollama model running on this Mac. Start it with <code>ollama serve</code>.</p>';
-  if(status.available) return '<p class="supporting-note">Ollama is ready on this Mac · model <strong>'+e(status.model)+'</strong></p>';
-  return '<p class="job-error" role="status">'+e(status.error||"Ollama is not reachable.")+'</p>';
+  if(status.available) return '<p class="supporting-note">Ollama is ready on this Mac · model <strong>'+e(status.model||"default")+'</strong></p>';
+  return '<p class="job-error" role="status">'+e(status.error||"Ollama is not reachable. Start it with ollama serve.")+'</p>';
 }
 
 function aiPage(){
@@ -1189,10 +1278,16 @@ function aiPage(){
       '<div class="button-group">'+btn("Copy","copy-ai",{variant:"quiet"})+btn("Clear","clear-ai",{variant:"quiet"})+'</div></div>'+
       '<div class="ai-reply">'+e(aiState.reply)+'</div></section>'
     : "";
-  return head("AI assistant","Send a prompt to the local Ollama model on this Mac. Nothing leaves this computer.")+
+  const resumes=(Array.isArray(state.resumes)?state.resumes:[]).filter(r=>r.kind!=="cover-letter");
+  const selected=aiState.selectedResumeId?resumes.find(r=>r.id===aiState.selectedResumeId):null;
+  const selectedName=selected?(selected.name||"Unnamed résumé"):"Current portfolio data";
+  const items=resumes.map(r=>'<div class="ai-resume-item"'+(aiState.selectedResumeId===r.id?' selected':"")+' data-action="select-ai-resume" data-id="'+e(r.id)+'">'+e(r.name||"Unnamed résumé")+'</div>').join("");
+  const selector=('<div class="ai-resume-dropdown"><span class="ai-resume-label">Ask about résumé</span><button type="button" class="ai-resume-btn" data-action="toggle-ai-resume-menu" aria-expanded="'+(aiState.aiResumeMenuOpen?'true':'false')+'">'+e(selectedName)+'<span class="ai-resume-arrow">▾</span></button><div class="ai-resume-menu'+(aiState.aiResumeMenuOpen?' open':"")+'">'+items+'</div></div>');
+  return head("Ask MØLLY","Send a prompt to the local Ollama model on this Mac. Nothing leaves this computer.")+
     '<section class="panel ai-panel">'+
+      selector+
       '<label class="field"><span>Prompt</span>'+
-      '<textarea id="ai-prompt" rows="6" placeholder="Ask for help with your résumé, a job description, or your portfolio…"'+(aiState.busy?" disabled":"")+'>'+e(aiState.prompt)+'</textarea></label>'+
+      '<textarea id="ai-prompt" rows="6"'+(aiState.busy?" disabled":"")+'>'+e(aiState.prompt)+'</textarea></label>'+
       '<div class="dialog-actions">'+btn("Clear","clear-ai",{variant:"quiet"})+
       '<button type="button" class="button primary" data-action="send-ai"'+(aiState.busy?" disabled":"")+'>'+(aiState.busy?"Sending…":"Send prompt")+'</button></div>'+
       aiStatusNote()+'</section>'+
@@ -1211,8 +1306,11 @@ async function sendAiPrompt(){
   aiState.reply="";
   render();
   try {
-    const result=await askLocalAi({prompt});
-    aiState.reply=typeof result?.reply==="string"?result.reply:"";
+    const portfolioData=DEMO_MODE?state:filterPortfolioForResume(state,aiState.selectedResumeId||null);
+    const result=await askLocalAi({prompt, portfolio: portfolioData},null,(chunk)=>{
+      aiState.reply+=chunk;
+      render();
+    });
     aiState.model=typeof result?.model==="string"?result.model:"";
     if(!aiState.reply.trim()) throw Error("Ollama returned an empty answer. Please retry.");
   } catch(error) {
@@ -1277,6 +1375,19 @@ const actions = {
   "reload-workspace":()=>{if(dialog.open)dialog.close();readServerWorkspace();},
   suggest, "save-resume":saveResume, print:()=>window.print(),
   "send-ai":sendAiPrompt,
+  "toggle-ai-resume-menu":()=>{
+    aiState.aiResumeMenuOpen=!aiState.aiResumeMenuOpen;
+    render();
+  },
+  "select-ai-resume":id=>{
+    aiState.selectedResumeId=id||"";
+    aiState.aiResumeMenuOpen=false;
+    render();
+  },
+  "example-ai":prompt=>{
+    const input=document.querySelector("#ai-prompt");
+    if(input){input.value=prompt||"";aiState.prompt=prompt||"";input.focus();}
+  },
   "clear-ai":()=>{aiState.prompt="";aiState.reply="";aiState.error="";render();},
   "copy-ai":async()=>{
     if(!aiState.reply)return;
@@ -1331,6 +1442,7 @@ document.addEventListener("click",event=>{
   const dd=event.target.closest('.nav-dropdown-trigger');
   if(dd){event.preventDefault();const dropdown=dd.closest('.nav-dropdown');dropdown.classList.toggle('open');if(dropdown.classList.contains('open'))positionDropdownMenu(dd);return;}
   document.querySelectorAll('.nav-dropdown.open').forEach(d=>{if(!d.contains(event.target))d.classList.remove('open');});
+  if(aiState.aiResumeMenuOpen && !event.target.closest('.ai-resume-dropdown'))aiState.aiResumeMenuOpen=false;
 });
 document.addEventListener("keydown",event=>{
   if ((event.metaKey||event.ctrlKey)&&event.key.toLowerCase()==="k") {
@@ -1514,7 +1626,7 @@ if(browserWorkspaceReadable) {
 
 async function loadPortfolio(){try{const res=await fetch("/api/portfolio");if(!res.ok)throw Error("Load failed");const data=await res.json();const src=data.state||data;if(src.resumes)state.resumes=src.resumes;if(src.experiences)state.experiences=src.experiences;if(src.achievements)state.achievements=src.achievements;if(src.roles)state.roles=src.roles;if(src.skills)state.skills=src.skills;}catch(err){console.error(err);}render();refreshCareerConnection();}
 async function savePortfolio(){try{const res=await fetch("/api/portfolio",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({resumes:state.resumes,experiences:state.experiences,achievements:state.achievements,roles:state.roles,skills:state.skills})});if(!res.ok)throw Error("Save failed");}catch(err){console.error(err);}}
-function initDashboard(){try{loadPortfolio();setInterval(savePortfolio,30000);}catch(e){console.error(e);render();refreshCareerConnection();}}
+function initDashboard(){if(DEMO_MODE){render();refreshCareerConnection();return;}try{loadPortfolio();setInterval(savePortfolio,30000);}catch(e){console.error(e);render();refreshCareerConnection();}}
 if(document.readyState==="loading"){document.addEventListener("DOMContentLoaded",initDashboard);}else{initDashboard();}
-window.addEventListener("beforeunload",savePortfolio);
+window.addEventListener("beforeunload",()=>{if(!DEMO_MODE)savePortfolio();});
 window.careerDashboardReady=true;

@@ -619,3 +619,15 @@ dialog:has(#import-confirm-form){width:min(640px,calc(100% - 28px))}
 /* Documents and typed values keep the casing their author wrote. */
 .paper,.cover-letter-preview,.uploaded-resume-text,.job-description-text,blockquote,.interested-role-notes,.achievement-original p,input,textarea{text-transform:none;letter-spacing:normal}
 .ai-reply,code{text-transform:none;letter-spacing:normal}
+
+.ai-resume-dropdown{position:relative;display:inline-flex;flex-direction:column;gap:6px}
+.ai-resume-btn{display:inline-flex;align-items:center;justify-content:space-between;width:100%;font-family:var(--mono);font-size:13px;padding:10px 14px;border:1px solid var(--line);border-radius:8px;background:#FFFFFF;color:var(--ink);cursor:pointer;transition:border-color 150ms ease,box-shadow 150ms ease}
+.ai-resume-btn:hover{border-color:#C4C4C6;box-shadow:0 2px 8px rgba(24,24,27,0.08)}
+.ai-resume-btn .ai-resume-arrow{font-size:10px;opacity:.6}
+.ai-resume-menu{position:absolute;top:100%;left:0;right:0;background:#FFFFFF;border:1px solid var(--line);border-radius:8px;box-shadow:0 12px 32px rgba(24,24,27,0.12);z-index:30;display:none;min-width:240px}
+.ai-resume-menu.open{display:block}
+.ai-resume-item{display:block;padding:10px 14px;font-family:var(--mono);font-size:13px;color:#52525B;cursor:pointer;border-bottom:1px solid #F4F4F5}
+.ai-resume-item:last-child{border-bottom:none}
+.ai-resume-item:hover{background:#F4F4F5;color:var(--ink)}
+.ai-resume-item.selected{background:#E7E5F1;color:var(--ink);font-weight:var(--weight)}
+.ai-resume-label{font-family:var(--mono);font-size:11px;letter-spacing:.06em;text-transform:uppercase;color:#52525B}
