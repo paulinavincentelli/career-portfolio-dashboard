@@ -29,9 +29,7 @@ Requires Python 3.10+ (standard library only; no packages to install).
 python3 server.py
 ```
 
-Open <http://127.0.0.1:58325>. Set `CPD_PORT` to use a different port (the macOS app and installer expect the default).
-
-UX redesign build: <http://127.0.0.1:58400> (run with `CPD_PORT=58400 python3 server.py`).
+Open <http://127.0.0.1:58400>. Run with `CPD_PORT=58400 python3 server.py`.
 
 To enable the AI features:
 
