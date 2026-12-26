@@ -1,0 +1,15 @@
+# Build output
+Career Portfolio Dashboard.app/
+Career-Portfolio-Dashboard.html
+figma edit/
+macos/draw-icon
+macos/CPD.iconset/
+macos/local.career-portfolio-dashboard.plist
+
+# Local runtime state, logs and backups (may contain your portfolio)
+runtime/
+resumes/
+*.log
+
+__pycache__/
+.DS_Store

@@ -1,0 +1,11 @@
+name = "career-portfolio-chat"
+main = "src/worker.js"
+compatibility_date = "2026-12-08"
+
+[ai]
+binding = "AI"
+
+[vars]
+OLLAMA_BASE_URL = "http://localhost:11434"
+OLLAMA_MODEL = "dolphin-llama3:latest"
+CF_MODEL = "@cf/google/gemma-4-26b-a4b-it"

@@ -1,0 +1,3 @@
+pdfjs-dist 6.5.438 (Mozilla PDF.js), Apache-2.0
+mammoth 1.13.0, BSD-2-Clause
+Vendored from npm registry distributions; original license notices included.
