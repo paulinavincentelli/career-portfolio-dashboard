@@ -11,7 +11,7 @@ A local-first workspace for your career: keep every role, achievement and skill 
 - **Optional AI help**: live job search, job matching and achievement rewrites (XYZ format) when you connect an OpenAI API key
 - **Local AI assistant**: send any prompt from the **AI** view to an [Ollama](https://ollama.com) model running on this Mac — no API key, nothing leaves the computer
 
-Every section starts blank, so you begin with a clean slate. **Demo** in the sidebar opens a demo version of the whole dashboard, filled in with a sample profile built from public information about Elon Musk (not affiliated with or endorsed by him; the cover letter and saved jobs are fictional templates), at `http://127.0.0.1:58325/?demo`. In demo mode a banner at the top lets you exit, and nothing you change is saved. The demo data lives in `dist/seed.js`.
+Every section starts blank, so you begin with a clean slate. **Demo** in the sidebar opens a demo version of the whole dashboard, filled in with a sample profile built from public information about Elon Musk (not affiliated with or endorsed by him; the cover letter and saved jobs are fictional templates), at `http://127.0.0.1:58400/?demo`. In demo mode a banner at the top lets you exit, and nothing you change is saved. The demo data lives in `dist/seed.js`.
 
 ## Privacy
 
@@ -44,7 +44,7 @@ The **AI** view in the dashboard sends a prompt to the Ollama server running on 
 ```bash
 ollama serve                              # Ollama listens on 127.0.0.1:11434
 ollama pull llama3                        # install a model to answer with
-python3 server.py                         # then open http://127.0.0.1:58325/#ai
+python3 server.py                         # then open http://127.0.0.1:58400/#ai
 ```
 
 The server picks the model for you: it reads `/api/tags`, keeps only the models that can chat (`completion` capability), prefers plain text models over vision models, and falls back to the next model if one will not load. Embedding models are never used.
